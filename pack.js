@@ -28,6 +28,12 @@ const grain = createGrain();
 shine.width = 180;
 shine.height = Math.round(shine.width * height / width);
 const lightPixels = lightContext.createImageData(shine.width, shine.height);
+const lightChannels = lightPixels.data;
+for (let pixel = 0; pixel < lightChannels.length; pixel += 4) {
+  lightChannels[pixel] = 189;
+  lightChannels[pixel + 1] = 211;
+  lightChannels[pixel + 2] = 255;
+}
 const normals = createSurfaceNormals();
 const radiansPerDegree = Math.PI / 180;
 const tilt = { x: 0, y: 0, targetX: 0, targetY: 0, frame: 0, time: 0 };
@@ -35,6 +41,9 @@ const drawShadow = createPackShadow(document.querySelector(".pack-shadow"), silh
 const effectsInterval = 1000 / 32;
 let effectsFrame = 0;
 let lastEffectsPaint = 0;
+let lastLightPitch;
+let lastLightYaw;
+let foilPainted = false;
 
 function drawPackEffects() {
   const packWidth = pack.clientWidth;
@@ -69,25 +78,54 @@ function syncPackEffects() {
   if (!reducedMotion.matches) effectsFrame = requestAnimationFrame(animatePackEffects);
 }
 
-function surfaceHeight(x, y) {
-  const shoulder = x ** 6;
+function surfaceColumn(x) {
+  return {
+    shoulder: x ** 6,
+    fullness: 0.17 * (1 - x * x),
+    wave: 4 * x,
+    fineFold: 6 * x,
+    pleat: Math.PI * teeth * (x + 1),
+  };
+}
+
+function surfaceRow(y) {
   const seam = 1 / (1 + ((Math.abs(y) - 0.86) / 0.13) ** 4);
-  const fullness = 0.17 * (1 - x * x) + 0.085 * (1 - y * y);
-  const waviness = 0.008 * Math.sin(4 * x + 3 * y) * (1 - y * y);
-  const edgeFold = shoulder * (0.008 * Math.sin(8 * y + 4 * x) + 0.003 * Math.sin(17 * y - 6 * x));
-  const pleats = 0.0015 * seam * Math.sin(Math.PI * teeth * (x + 1) + 3 * y);
+  const curvature = 1 - y * y;
+  return {
+    curvature,
+    fullness: 0.085 * curvature,
+    wave: 3 * y,
+    fold: 8 * y,
+    fineFold: 17 * y,
+    pleatAmplitude: 0.0015 * seam,
+  };
+}
+
+function surfaceHeight(column, row) {
+  const fullness = column.fullness + row.fullness;
+  const waviness = 0.008 * Math.sin(column.wave + row.wave) * row.curvature;
+  const edgeFold = column.shoulder * (0.008 * Math.sin(row.fold + column.wave)
+    + 0.003 * Math.sin(row.fineFold - column.fineFold));
+  const pleats = row.pleatAmplitude * Math.sin(column.pleat + row.wave);
   return fullness + waviness + edgeFold + pleats;
 }
 
 function createSurfaceNormals() {
   const field = new Float32Array(shine.width * shine.height * 2);
   const step = 0.004;
+  const columns = Array.from({ length: shine.width }, (_, index) => {
+    const x = (2 * (index + 0.5)) / shine.width - 1;
+    return [surfaceColumn(x - step), surfaceColumn(x), surfaceColumn(x + step)];
+  });
   for (let row = 0; row < shine.height; row++) {
     const y = (2 * (row + 0.5)) / shine.height - 1;
+    const top = surfaceRow(y - step);
+    const middle = surfaceRow(y);
+    const bottom = surfaceRow(y + step);
     for (let column = 0; column < shine.width; column++) {
-      const x = (2 * (column + 0.5)) / shine.width - 1;
-      const dx = (surfaceHeight(x - step, y) - surfaceHeight(x + step, y)) / (2 * step);
-      const dy = (surfaceHeight(x, y - step) - surfaceHeight(x, y + step)) / (2 * step * height / width);
+      const [left, center, right] = columns[column];
+      const dx = (surfaceHeight(left, middle) - surfaceHeight(right, middle)) / (2 * step);
+      const dy = (surfaceHeight(center, top) - surfaceHeight(center, bottom)) / (2 * step * height / width);
       const length = Math.hypot(dx, dy, 1);
       const index = 2 * (row * shine.width + column);
       field[index] = dx / length;
@@ -98,10 +136,10 @@ function createSurfaceNormals() {
 }
 
 function drawReflections(pitchDegrees, yawDegrees) {
+  if (pitchDegrees === lastLightPitch && yawDegrees === lastLightYaw) return;
   const yaw = yawDegrees * radiansPerDegree;
   const pitch = pitchDegrees * radiansPerDegree;
-  const pixels = lightPixels.data;
-  for (let i = 0, pixel = 0; i < normals.length; i += 2, pixel += 4) {
+  for (let i = 0, alpha = 3; i < normals.length; i += 2, alpha += 4) {
     const x = normals[i] + yaw;
     const y = normals[i + 1] - pitch;
 
@@ -113,12 +151,11 @@ function drawReflections(pitchDegrees, yawDegrees) {
     const rimY = (y - 0.041) / 0.101;
     const rim = 0.15 / ((1 + rimX ** 4) * (1 + rimY * rimY));
 
-    pixels[pixel] = 189;
-    pixels[pixel + 1] = 211;
-    pixels[pixel + 2] = 255;
-    pixels[pixel + 3] = 255 * (key + rim);
+    lightChannels[alpha] = 255 * (key + rim);
   }
   lightContext.putImageData(lightPixels, 0, 0);
+  lastLightPitch = pitchDegrees;
+  lastLightYaw = yawDegrees;
 }
 
 function setTiltTarget(x, y) {
@@ -271,8 +308,11 @@ function drawFolds() {
 function drawFoil() {
   const scale = Math.min(2, window.devicePixelRatio || 1) * pack.clientWidth / width;
   if (!scale) return;
-  foil.width = Math.ceil(width * scale);
-  foil.height = Math.ceil(height * scale);
+  const pixelWidth = Math.ceil(width * scale);
+  const pixelHeight = Math.ceil(height * scale);
+  if (foilPainted && foil.width === pixelWidth && foil.height === pixelHeight) return;
+  foil.width = pixelWidth;
+  foil.height = pixelHeight;
   context.scale(foil.width / width, foil.height / height);
 
   context.clip(silhouette);
@@ -316,6 +356,7 @@ function drawFoil() {
 
   context.fillStyle = grain;
   context.fillRect(0, 0, width, height);
+  foilPainted = true;
 }
 
 function fitTitle() {
@@ -330,6 +371,15 @@ function fitTitle() {
 drawFoil();
 syncPackEffects();
 const redrawTear = createPackTear(pack, foil, shine, { width, height });
+foil.addEventListener("contextrestored", () => {
+  foilPainted = false;
+  drawFoil();
+  redrawTear?.();
+});
+shine.addEventListener("contextrestored", () => {
+  lastLightPitch = undefined;
+  drawPackEffects();
+});
 new ResizeObserver(() => {
   drawFoil();
   fitTitle();

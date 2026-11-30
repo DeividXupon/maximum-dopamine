@@ -69,6 +69,13 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
   backdrop.width = width;
   backdrop.height = Math.ceil(height * 628 / 960);
   const backdropContext = backdrop.getContext("2d");
+  const scaleX = width / 672;
+  const scaleY = height / 960;
+  // Include the previous and next coin, plus one pixel for filtering at the edges.
+  const coinLeft = Math.max(0, Math.floor(57 * scaleX) - 1);
+  const coinTop = Math.max(0, Math.floor(41 * scaleY) - 1);
+  const coinWidth = Math.min(width, Math.ceil(615 * scaleX) + 1) - coinLeft;
+  const coinHeight = Math.min(backdrop.height, Math.ceil(611 * scaleY) + 1) - coinTop;
   const quantity = scratchAmountFormat.format(amount);
   const price = scratchValueFormat.format(value);
   const tint = typeof color === "string" && /^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)
@@ -76,10 +83,13 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
   const icon = new Image();
   icon.src = `assets/coins/${encodeURIComponent(coin.toLowerCase())}.png`;
   let renderCoin;
+  let animatedTarget;
+  let restoreFull = true;
+  const invalidateBackdrop = () => { restoreFull = true; };
 
   function draw() {
     if (!context) return;
-    context.setTransform(width / 672, 0, 0, height / 960, 0, 0);
+    context.setTransform(scaleX, 0, 0, scaleY, 0, 0);
     context.fillStyle = tint;
     context.fillRect(0, 0, 672, 960);
 
@@ -156,14 +166,11 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
   }
 
   function paintCoin(target, portrait, x = 0, y = 0) {
-    target.save();
-    target.setTransform(width / 672, 0, 0, height / 960, 0, 0);
     if (portrait) {
       target.drawImage(portrait, 68 + x, 58 + y, 536, 536);
     } else if (icon.complete && icon.naturalWidth) {
       target.drawImage(icon, 174, 159, 324, 324);
     }
-    target.restore();
   }
 
   function animate(seconds, index, visible) {
@@ -171,16 +178,29 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
     if (!renderCoin || !target || !backdropContext) return;
     const phase = seconds * 0.8 + index * 1.19;
     const strength = Math.min(1, seconds * 1.5);
+    const sweep = Math.sin(phase);
     const pitch = 0.19 * Math.sin(phase + 0.8) * strength;
-    const yaw = 0.43 * Math.sin(phase) * strength;
+    const yaw = 0.43 * sweep * strength;
     const roll = 0.09 * Math.sin(phase * 0.72 - 0.7) * strength;
     const portrait = renderCoin(pitch, yaw, roll);
     if (!portrait) return;
+    if (target !== animatedTarget) {
+      animatedTarget?.canvas.removeEventListener("contextrestored", invalidateBackdrop);
+      target.canvas.addEventListener("contextrestored", invalidateBackdrop);
+      animatedTarget = target;
+      restoreFull = true;
+    }
     target.save();
     target.resetTransform();
-    target.drawImage(backdrop, 0, 0);
+    if (restoreFull) {
+      target.drawImage(backdrop, 0, 0);
+      restoreFull = false;
+    } else {
+      target.drawImage(backdrop, coinLeft, coinTop, coinWidth, coinHeight, coinLeft, coinTop, coinWidth, coinHeight);
+    }
+    target.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+    paintCoin(target, portrait, 11 * sweep * strength, -17 * Math.sin(phase * 1.3) * strength);
     target.restore();
-    paintCoin(target, portrait, 11 * Math.sin(phase) * strength, -17 * Math.sin(phase * 1.3) * strength);
     if (!visible) onArtworkChange(backdrop.height);
   }
 
@@ -193,7 +213,7 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
   const imageReady = icon.decode();
   Promise.allSettled([imageReady, document.fonts.load("500 38px Inter")]).then(refresh);
   imageReady.then(async () => {
-    const { createScratchCoin } = await import("./scratch-coin-model.js?v=animated-coin-metal");
+    const { createScratchCoin } = await import("./scratch-coin-model.js?v=render-optimization-2");
     renderCoin = await createScratchCoin(icon, tint);
     if (renderCoin) refresh();
   }).catch((error) => {

@@ -116,25 +116,36 @@ async function showEmblem() {
   rim.position.set(3, 2, -4);
   scene.add(key, fill, rim);
 
-  function render() {
+  let lastPitch;
+  let lastYaw;
+  let viewport;
+
+  function render(force = false) {
     if (context.isContextLost()) return;
+    const { x: pitch, y: yaw } = pivot.rotation;
+    if (!force && pitch === lastPitch && yaw === lastYaw) return;
     renderer.render(scene, camera);
     emblem.toggleAttribute("data-rendered", true);
+    lastPitch = pitch;
+    lastYaw = yaw;
   }
 
   function resize() {
     const width = canvas.clientWidth;
     const height = canvas.clientHeight;
     if (!width || !height) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (viewport?.width === width && viewport.height === height && viewport.ratio === ratio) return;
 
     const aspect = width / height;
     const halfHeight = Math.max(size.y * 1.28, size.x * 1.16 / aspect) * 0.5;
     camera.aspect = aspect;
     camera.position.z = halfHeight / fieldOfView + size.z / 2;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(ratio);
     renderer.setSize(width, height, false);
-    render();
+    render(true);
+    viewport = { width, height, ratio };
   }
 
   function pose(x, y, idleX = 0, idleY = 0) {
@@ -148,6 +159,7 @@ async function showEmblem() {
   });
   canvas.addEventListener("webglcontextrestored", () => {
     refreshReflections();
+    viewport = undefined;
     resize();
   });
   pack.addEventListener("pack-tilt", ({ detail }) => {

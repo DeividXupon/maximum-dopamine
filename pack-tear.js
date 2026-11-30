@@ -22,6 +22,10 @@ function createPackTear(pack, foil, shine, { width, height }) {
   let progress = 0;
   let target = 0;
   let pullY = 0;
+  let cachedStrip;
+  let cachedMouth;
+  let mouthGradient;
+  let renderRevision = 0;
   let pointer = null;
   let open = false;
   const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -56,8 +60,8 @@ function createPackTear(pack, foil, shine, { width, height }) {
     }
   }
 
-  function paintMouth(extent) {
-    if (extent < 8) return;
+  function mouthGeometry(extent) {
+    if (cachedMouth?.extent === extent) return cachedMouth;
     const left = Math.min(6.4, extent * 0.22);
     const right = Math.min(width - 6.4, extent);
     const span = right - left;
@@ -72,11 +76,23 @@ function createPackTear(pack, foil, shine, { width, height }) {
       const depth = endDepth + (opening - endDepth) * Math.sin(Math.PI * distance) ** 2;
       return [x, y - depth];
     });
-    const inside = ctx.createLinearGradient(0, tearY - opening, 0, tearY + 2);
-    inside.addColorStop(0, "#789bd6");
-    inside.addColorStop(0.29, "#172c63");
-    inside.addColorStop(0.7, "#050c25");
-    inside.addColorStop(1, "#263e83");
+    cachedMouth = {
+      extent, left, right, opening, endDepth, edge, startX, startY, endX, endY, back, lip: edgePoints(right, left),
+    };
+    return cachedMouth;
+  }
+
+  function paintMouth(extent) {
+    if (extent < 8) return;
+    const { left, right, opening, endDepth, edge, startX, startY, endX, endY, back, lip } = mouthGeometry(extent);
+    if (mouthGradient?.opening !== opening || mouthGradient.revision !== renderRevision) {
+      const fill = ctx.createLinearGradient(0, tearY - opening, 0, tearY + 2);
+      fill.addColorStop(0, "#789bd6");
+      fill.addColorStop(0.29, "#172c63");
+      fill.addColorStop(0.7, "#050c25");
+      fill.addColorStop(1, "#263e83");
+      mouthGradient = { opening, revision: renderRevision, fill };
+    }
     ctx.beginPath();
     ctx.moveTo(...back[0]);
     for (const point of back.slice(1)) ctx.lineTo(...point);
@@ -86,15 +102,14 @@ function createPackTear(pack, foil, shine, { width, height }) {
     ctx.quadraticCurveTo(left, startY, left, startY - endDepth / 2);
     ctx.quadraticCurveTo(left, startY - endDepth, startX, startY - endDepth);
     ctx.closePath();
-    ctx.fillStyle = inside;
+    ctx.fillStyle = mouthGradient.fill;
     ctx.fill();
     ctx.lineWidth = 0.7;
     ctx.strokeStyle = "#81a6dd73";
     ctx.stroke();
 
-    const lip = edgePoints(right, left);
-    tearLight.paintBeam(lip, opening);
-    if (!open && !reducedMotion.matches) tearLight.paintSeam(lip);
+    tearLight.paintBeam(lip, opening, renderRevision);
+    if (!open && !reducedMotion.matches) tearLight.paintSeam(lip, renderRevision);
 
     ctx.beginPath();
     ctx.moveTo(left, startY - endDepth / 2);
@@ -181,18 +196,22 @@ function createPackTear(pack, foil, shine, { width, height }) {
 
   function paintStrip(extent, lift) {
     if (extent < 2) return;
-    const point = stripCurve(extent, lift);
-
-    const slices = Math.ceil(extent / 3);
-    const sliceWidth = extent / slices;
-    const segments = Array.from({ length: slices }, (_, index) => {
-      const start = index * sliceWidth;
-      const a = point(start);
-      const b = point((index + 1) * sliceWidth);
-      return { start, a, b, depth: (a.z + b.z) / 2 };
-    });
-    // Near turns cover the layers behind them.
-    segments.sort((left, right) => left.depth - right.depth);
+    if (cachedStrip?.extent !== extent || cachedStrip.lift !== lift) {
+      const point = stripCurve(extent, lift);
+      const slices = Math.ceil(extent / 3);
+      const sliceWidth = extent / slices;
+      const segments = [];
+      let a = point(0);
+      for (let index = 0; index < slices; index++) {
+        const b = point((index + 1) * sliceWidth);
+        segments.push({ start: index * sliceWidth, a, b, depth: (a.z + b.z) / 2 });
+        a = b;
+      }
+      // Near turns cover the layers behind them.
+      segments.sort((left, right) => left.depth - right.depth);
+      cachedStrip = { extent, lift, sliceWidth, segments };
+    }
+    const { sliceWidth, segments } = cachedStrip;
     for (const { start, a, b } of segments) {
       paintFoilSlice(ctx, start, sliceWidth, a, b);
     }
@@ -203,14 +222,17 @@ function createPackTear(pack, foil, shine, { width, height }) {
   }
 
   function render() {
-    if (!progress || !pack.clientWidth) return;
+    if (!progress) return;
+    const packWidth = pack.clientWidth;
+    if (!packWidth) return;
     canvas.hidden = false;
-    const scale = Math.min(devicePixelRatio || 1, 2) * pack.clientWidth / width;
+    const scale = Math.min(devicePixelRatio || 1, 2) * packWidth / width;
     const pixelWidth = Math.ceil(effectWidth * scale);
     const pixelHeight = Math.ceil(effectHeight * scale);
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
       canvas.width = pixelWidth;
       canvas.height = pixelHeight;
+      renderRevision++;
     }
     ctx.resetTransform();
     ctx.clearRect(0, 0, pixelWidth, pixelHeight);
@@ -221,6 +243,8 @@ function createPackTear(pack, foil, shine, { width, height }) {
     if (!open) paintStrip(extent, stripLift(extent));
     tearLight.paintWisps();
   }
+
+  canvas.addEventListener("contextrestored", () => { renderRevision++; });
 
   function release() {
     const wasTearing = pack.hasAttribute("data-tearing");

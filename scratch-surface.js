@@ -6,14 +6,8 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
   const corners = [...area.querySelectorAll(".scratch-card__corner")];
   const brush = marks.getContext("2d");
   const dust = debris.getContext("2d");
-  const saved = document.createElement("canvas");
-  saved.width = marks.width;
-  saved.height = marks.height;
-  const savedMarks = saved.getContext("2d");
-  const sample = document.createElement("canvas");
-  sample.width = 96;
-  sample.height = Math.round(sample.width * marks.height / marks.width);
-  const sampler = sample.getContext("2d", { willReadFrequently: true });
+  const sampleWidth = 96;
+  const sampleHeight = Math.round(sampleWidth * marks.height / marks.width);
   const revealColor = "#e3f0ff";
   const revealThreshold = 0.75;
   const revealDuration = 520;
@@ -28,8 +22,7 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
     [9.2, 3.2], [12.9, 2.8], [16.1, 2.4], [18.9, 1.4],
   ];
   const random = (low, high) => low + (high - low) * Math.random();
-  const cross = (a, b) => a.x * b.y - a.y * b.x;
-  const delta = (a, b) => ({ x: a.x - b.x, y: a.y - b.y });
+  const nextEnd = { x: 0, y: 0 };
 
   let pointer = null;
   let previous;
@@ -43,52 +36,68 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
   let coverageTime = -Infinity;
   let facePixels;
   let reveal = null;
-  let resultPattern = brush?.createPattern(getArtwork(), "no-repeat");
+  let saved;
+  let savedMarks;
+  let sampler;
+  let hasMarks = false;
+  let hasSavedMarks = false;
+  let savedArtworkHeight = 0;
+  let hasDebris = false;
+  let resultPattern;
 
-  function refreshArtwork(height) {
+  function getResultPattern() {
+    if (resultPattern === undefined) resultPattern = brush.createPattern(getArtwork(), "no-repeat");
+    return resultPattern ?? revealColor;
+  }
+
+  function recolorMarks(context, height) {
     const artwork = getArtwork();
-    height ??= artwork.height;
-    resultPattern = brush?.createPattern(artwork, "no-repeat");
-    for (const context of [brush, savedMarks]) {
-      if (!context) continue;
-      context.save();
-      if (height < artwork.height) {
-        context.beginPath();
-        context.rect(0, 0, artwork.width, height);
-        context.clip();
-      }
-      context.globalCompositeOperation = "source-in";
-      context.drawImage(artwork, 0, 0);
-      context.restore();
+    context.save();
+    if (height < artwork.height) {
+      context.beginPath();
+      context.rect(0, 0, artwork.width, height);
+      context.clip();
     }
+    context.globalCompositeOperation = "source-in";
+    context.drawImage(artwork, 0, 0);
+    context.restore();
+  }
+
+  function refreshArtwork(height = getArtwork().height) {
+    resultPattern = undefined;
+    if (hasMarks) recolorMarks(brush, height);
+    if (hasSavedMarks) savedArtworkHeight = Math.max(savedArtworkHeight, height);
   }
 
   function mapPointer() {
     // Invert the plane's projection so strokes stay under the pointer through 3D tilt.
-    const [origin, top, left, far] = corners.map(corner => {
-      const bounds = corner.getBoundingClientRect();
-      return { x: bounds.left, y: bounds.top };
-    });
-    const rightEdge = delta(top, far);
-    const bottomEdge = delta(left, far);
-    const error = {
-      x: origin.x + far.x - top.x - left.x,
-      y: origin.y + far.y - top.y - left.y,
-    };
-    const divisor = cross(rightEdge, bottomEdge);
-    const horizontal = cross(error, bottomEdge) / divisor;
-    const vertical = cross(rightEdge, error) / divisor;
-    const xAxis = delta(top, origin);
-    const yAxis = delta(left, origin);
+    const [origin, top, left, far] = corners.map(corner => corner.getBoundingClientRect());
+    const originX = origin.left;
+    const originY = origin.top;
+    const rightX = top.left - far.left;
+    const rightY = top.top - far.top;
+    const bottomX = left.left - far.left;
+    const bottomY = left.top - far.top;
+    const errorX = originX + far.left - top.left - left.left;
+    const errorY = originY + far.top - top.top - left.top;
+    const divisor = rightX * bottomY - rightY * bottomX;
+    const horizontal = (errorX * bottomY - errorY * bottomX) / divisor;
+    const vertical = (rightX * errorY - rightY * errorX) / divisor;
+    const ux = (top.left - originX) * (1 + horizontal);
+    const uy = (top.top - originY) * (1 + horizontal);
+    const vx = (left.left - originX) * (1 + vertical);
+    const vy = (left.top - originY) * (1 + vertical);
 
     return (event) => {
-      const x = event.clientX - origin.x;
-      const y = event.clientY - origin.y;
-      const u = { x: xAxis.x * (1 + horizontal) - x * horizontal, y: xAxis.y * (1 + horizontal) - y * horizontal };
-      const v = { x: yAxis.x * (1 + vertical) - x * vertical, y: yAxis.y * (1 + vertical) - y * vertical };
-      const denominator = cross(u, v);
-      const px = (x * v.y - y * v.x) / denominator * marks.width;
-      const py = (y * u.x - x * u.y) / denominator * marks.height;
+      const x = event.clientX - originX;
+      const y = event.clientY - originY;
+      const uX = ux - x * horizontal;
+      const uY = uy - y * horizontal;
+      const vX = vx - x * vertical;
+      const vY = vy - y * vertical;
+      const denominator = uX * vY - uY * vX;
+      const px = (x * vY - y * vX) / denominator * marks.width;
+      const py = (y * uX - x * uY) / denominator * marks.height;
       if (!Number.isFinite(px) || !Number.isFinite(py)) return;
       return {
         x: Math.max(-margin, Math.min(marks.width + margin, px)),
@@ -101,8 +110,13 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
   function paintDebris(time) {
     const dt = Math.max(0, (time - frameTime) / 1000);
     frameTime = time;
-    dust.clearRect(0, 0, debris.width, debris.height);
+    if (hasDebris) dust.clearRect(0, 0, debris.width, debris.height);
+    hasDebris = false;
     if (reducedMotion.matches) flakes.length = 0;
+    if (!flakes.length) return;
+    const dampingX = Math.exp(-5 * dt);
+    const dampingY = Math.exp(-4 * dt);
+    const fall = 135 * brushScale * dt;
 
     for (let i = flakes.length - 1; i >= 0; i--) {
       const piece = flakes[i];
@@ -111,28 +125,34 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
         flakes.splice(i, 1);
         continue;
       }
-      piece.vx *= Math.exp(-5 * dt);
-      piece.vy = piece.vy * Math.exp(-4 * dt) + 135 * brushScale * dt;
+      piece.vx *= dampingX;
+      piece.vy = piece.vy * dampingY + fall;
       piece.x += piece.vx * dt;
       piece.y += piece.vy * dt;
-      dust.save();
+      if (!hasDebris) dust.save();
       dust.globalAlpha = Math.min(1, (piece.life - piece.age) * 4);
-      dust.translate(piece.x, piece.y);
+      dust.setTransform(1, 0, 0, 1, piece.x, piece.y);
       dust.rotate(piece.angle + piece.age * piece.spin);
       dust.fillStyle = piece.color;
       dust.fillRect(-piece.size * 0.5, -piece.size * 0.18, piece.size, piece.size * 0.36);
-      dust.restore();
+      hasDebris = true;
     }
+    if (hasDebris) dust.restore();
   }
 
   function paintMarks() {
     brush.clearRect(0, 0, marks.width, marks.height);
-    brush.drawImage(saved, 0, 0);
-    brush.strokeStyle = resultPattern ?? revealColor;
+    if (hasSavedMarks) {
+      if (savedArtworkHeight) {
+        recolorMarks(savedMarks, savedArtworkHeight);
+        savedArtworkHeight = 0;
+      }
+      brush.drawImage(saved, 0, 0);
+    }
+    brush.strokeStyle = getResultPattern();
     brush.lineCap = "butt";
     brush.lineJoin = "round";
     for (const strand of strands) {
-      if (!strand.end) continue;
       const path = new Path2D(strand.path);
       path.lineTo(strand.end.x, strand.end.y);
       brush.lineWidth = strand.width;
@@ -140,30 +160,41 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
     }
     marksChanged = false;
     coverageChanged = true;
+    hasMarks = true;
   }
 
   function getFacePixels() {
     if (facePixels) return facePixels;
-    const { width, height } = sample;
-    const radius = parseFloat(getComputedStyle(area).borderTopLeftRadius) * width / Math.max(1, area.clientWidth) || 0;
+    const radius = parseFloat(getComputedStyle(area).borderTopLeftRadius) * sampleWidth / Math.max(1, area.clientWidth) || 0;
+    const radiusSquared = radius * radius;
+    const horizontal = new Float64Array(sampleWidth);
+    for (let x = 0; x < sampleWidth; x++) {
+      const dx = Math.max(0, radius - x - 0.5, x + 0.5 - (sampleWidth - radius));
+      horizontal[x] = dx * dx;
+    }
     facePixels = [];
-    for (let y = 0; y < height; y++) {
-      const dy = Math.max(0, radius - y - 0.5, y + 0.5 - (height - radius));
-      for (let x = 0; x < width; x++) {
-        const dx = Math.max(0, radius - x - 0.5, x + 0.5 - (width - radius));
-        if (dx * dx + dy * dy <= radius * radius) facePixels.push((y * width + x) * 4 + 3);
+    for (let y = 0; y < sampleHeight; y++) {
+      const dy = Math.max(0, radius - y - 0.5, y + 0.5 - (sampleHeight - radius));
+      const vertical = dy * dy;
+      for (let x = 0; x < sampleWidth; x++) {
+        if (horizontal[x] + vertical <= radiusSquared) facePixels.push((y * sampleWidth + x) * 4 + 3);
       }
     }
     return facePixels;
   }
 
   function measureCoverage() {
+    if (sampler === undefined) {
+      const sample = document.createElement("canvas");
+      sample.width = sampleWidth;
+      sample.height = sampleHeight;
+      sampler = sample.getContext("2d", { willReadFrequently: true });
+    }
     if (!sampler) return;
-    const { width, height } = sample;
     const included = getFacePixels();
-    sampler.clearRect(0, 0, width, height);
-    sampler.drawImage(marks, 0, 0, width, height);
-    const pixels = sampler.getImageData(0, 0, width, height).data;
+    sampler.clearRect(0, 0, sampleWidth, sampleHeight);
+    sampler.drawImage(marks, 0, 0, sampleWidth, sampleHeight);
+    const pixels = sampler.getImageData(0, 0, sampleWidth, sampleHeight).data;
     let exposed = 0;
     for (const alpha of included) exposed += pixels[alpha];
     if (included.length) return { pixels, ratio: exposed / (included.length * 255) };
@@ -220,8 +251,8 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
     const chips = [];
     for (let index = 0; index < coated.length; index += stride) {
       const pixel = (coated[index + Math.floor(Math.random() * Math.min(stride, coated.length - index))] - 3) / 4;
-      const x = (pixel % sample.width + 0.5) * width / sample.width;
-      const y = (Math.floor(pixel / sample.width) + 0.5) * height / sample.height;
+      const x = (pixel % sampleWidth + 0.5) * width / sampleWidth;
+      const y = (Math.floor(pixel / sampleWidth) + 0.5) * height / sampleHeight;
       chips.push({ x, y, at: along(x, y) - offsetAt(across(x, y)) });
     }
     chips.sort((a, b) => a.at - b.at);
@@ -234,7 +265,13 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
   function finishReveal() {
     if (brush) {
       brush.drawImage(getArtwork(), 0, 0);
+      hasMarks = true;
     }
+    saved = savedMarks = undefined;
+    hasSavedMarks = false;
+    sampler = undefined;
+    facePixels = undefined;
+    resultPattern = undefined;
     reveal = null;
     onRevealComplete();
   }
@@ -259,8 +296,9 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
     brush.lineTo(entry, lastLine);
     brush.closePath();
     brush.restore();
-    brush.fillStyle = resultPattern ?? revealColor;
+    brush.fillStyle = getResultPattern();
     brush.fill();
+    hasMarks = true;
 
     while (reveal.nextChip < chips.length && chips[reveal.nextChip].at <= advance) {
       if (dust) {
@@ -305,22 +343,19 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
     });
   }
 
-  function offsetPoint(point, direction, strand, lead, distance) {
-    const spread = (0.77 + 0.23 * Math.min(1, distance / (28 * brushScale))) * (0.85 + point.pressure * 0.3);
-    const offset = strand.offset
-      + Math.sin((point.x * 0.096 + point.y * 0.071) / brushScale + strand.phase) * strand.grain;
-    return {
-      x: point.x + nib.x * offset * spread + direction.x * lead,
-      y: point.y + nib.y * offset * spread + direction.y * lead,
-    };
+  function writeOffsetPoint(output, point, direction, strand, lead, spread, phase) {
+    const offset = strand.offset + Math.sin(phase + strand.phase) * strand.grain;
+    output.x = point.x + nib.x * offset * spread + direction.x * lead;
+    output.y = point.y + nib.y * offset * spread + direction.y * lead;
   }
 
   function scratch(next) {
     if (!next) return;
-    const movement = delta(next, previous);
-    const distance = Math.hypot(movement.x, movement.y);
+    const dx = next.x - previous.x;
+    const dy = next.y - previous.y;
+    const distance = Math.hypot(dx, dy);
     if (distance < 0.55 * brushScale) return;
-    const direction = { x: movement.x / distance, y: movement.y / distance };
+    const direction = { x: dx / distance, y: dy / distance };
     const nextLength = strokeLength + distance;
     const sameHeading = strokeDirection && strokeDirection.x * direction.x + strokeDirection.y * direction.y > 0.35;
     if (sameHeading) {
@@ -333,15 +368,24 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
       strokeDirection = direction;
     }
 
+    const nextSpread = (0.77 + 0.23 * Math.min(1, nextLength / (28 * brushScale))) * (0.85 + next.pressure * 0.3);
+    const nextPhase = (next.x * 0.096 + next.y * 0.071) / brushScale;
+    const startsStroke = strokeLength === 0;
+    const startSpread = startsStroke ? 0.77 * (0.85 + previous.pressure * 0.3) : 0;
+    const startPhase = startsStroke ? (previous.x * 0.096 + previous.y * 0.071) / brushScale : 0;
     for (const strand of strands) {
-      const from = strand.end ?? offsetPoint(previous, direction, strand, strand.start, strokeLength);
-      const to = offsetPoint(next, direction, strand, strand.tip, nextLength);
-      if (!strand.end) strand.path.moveTo(from.x, from.y);
-      strand.path.quadraticCurveTo(from.x, from.y, (from.x + to.x) / 2, (from.y + to.y) / 2);
-      strand.end = to;
+      const from = strand.end;
+      if (startsStroke) {
+        writeOffsetPoint(from, previous, direction, strand, strand.start, startSpread, startPhase);
+        strand.path.moveTo(from.x, from.y);
+      }
+      writeOffsetPoint(nextEnd, next, direction, strand, strand.tip, nextSpread, nextPhase);
+      strand.path.quadraticCurveTo(from.x, from.y, (from.x + nextEnd.x) / 2, (from.y + nextEnd.y) / 2);
+      from.x = nextEnd.x;
+      from.y = nextEnd.y;
     }
 
-    if (strokeLength === 0) onStrokeStart();
+    if (startsStroke) onStrokeStart();
     scatter(previous, next, distance, direction);
     strokeLength = nextLength;
     previous = next;
@@ -360,6 +404,8 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
       if (marksChanged) paintMarks();
       savedMarks.clearRect(0, 0, saved.width, saved.height);
       savedMarks.drawImage(marks, 0, 0);
+      hasSavedMarks = true;
+      savedArtworkHeight = 0;
     }
     strands = [];
     if (area.hasPointerCapture(id)) area.releasePointerCapture(id);
@@ -368,7 +414,14 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
   }
 
   area.addEventListener("pointerdown", (event) => {
-    if (!brush || !savedMarks || !isEnabled() || area.hasAttribute("data-revealed") || event.button !== 0 || !event.isPrimary || pointer !== null) return;
+    if (!brush || !isEnabled() || area.hasAttribute("data-revealed") || event.button !== 0 || !event.isPrimary || pointer !== null) return;
+    if (!saved) {
+      saved = document.createElement("canvas");
+      saved.width = marks.width;
+      saved.height = marks.height;
+      savedMarks = saved.getContext("2d");
+    }
+    if (!savedMarks) return;
     event.preventDefault();
     pointer = event.pointerId;
     strokeLength = 0;
@@ -381,6 +434,7 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
     }
     strands = bristles.map(([offset, width]) => ({
       path: new Path2D(),
+      end: { x: 0, y: 0 },
       offset: (offset + random(-0.27, 0.27)) * nibScale,
       width: width * random(0.93, 1.07) * nibScale,
       start: (offset * 0.08 + random(-1.5, 1.8)) * nibScale,

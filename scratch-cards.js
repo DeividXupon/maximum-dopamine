@@ -55,21 +55,34 @@ function createScratchCards(stage, reducedMotion, rewards) {
     const context = canvas.getContext("2d");
     if (!context) return;
     const random = generator(93719);
-    const bumps = new Float32Array(width * height);
-    for (let i = 0; i < bumps.length; i++) bumps[i] = random();
+    let above = new Float32Array(width);
+    let current = new Float32Array(width);
+    let below = new Float32Array(width);
+    function fillRow(row) {
+      for (let x = 0; x < width; x++) row[x] = random();
+    }
     const pixels = context.createImageData(width, height);
+    const data = pixels.data;
+    if (height > 2 && width > 2) {
+      fillRow(above);
+      fillRow(current);
+    }
     for (let y = 1; y < height - 1; y++) {
+      fillRow(below);
       for (let x = 1; x < width - 1; x++) {
-        const i = y * width + x;
-        const slope = (bumps[i - 1] - bumps[i + 1]) * 0.56
-          + (bumps[i - width] - bumps[i + width]) * 0.76;
+        const slope = (current[x - 1] - current[x + 1]) * 0.56
+          + (above[x] - below[x]) * 0.76;
         const highlight = slope > 0;
-        const offset = i * 4;
-        pixels.data[offset] = highlight ? 203 : 3;
-        pixels.data[offset + 1] = highlight ? 223 : 15;
-        pixels.data[offset + 2] = highlight ? 255 : 55;
-        pixels.data[offset + 3] = Math.min(108, 10 + Math.abs(slope) * 93 + bumps[i] * 20);
+        const offset = (y * width + x) * 4;
+        data[offset] = highlight ? 203 : 3;
+        data[offset + 1] = highlight ? 223 : 15;
+        data[offset + 2] = highlight ? 255 : 55;
+        data[offset + 3] = Math.min(108, 10 + Math.abs(slope) * 93 + current[x] * 20);
       }
+      const spare = above;
+      above = current;
+      current = below;
+      below = spare;
     }
     context.putImageData(pixels, 0, 0);
     return canvas;
@@ -80,12 +93,13 @@ function createScratchCards(stage, reducedMotion, rewards) {
     return Array.from({ length: 620 }, () => {
       const x = random();
       const y = random();
+      const size = 0.65 + random() ** 2.8 * 3.5;
+      const phase = random() * Math.PI * 2;
+      const tone = Math.floor(random() * 4);
+      const angle = (random() - 0.5) * Math.PI;
       return {
-        x, y,
-        size: 0.65 + random() ** 2.8 * 3.5,
-        phase: random() * Math.PI * 2,
-        tone: Math.floor(random() * 4),
-        angle: (random() - 0.5) * Math.PI,
+        x, y, size, phase, tone,
+        angleX: Math.cos(angle), angleY: Math.sin(angle),
         strength: 0.56 + random() * 0.44,
       };
     });
@@ -135,9 +149,15 @@ function createScratchCards(stage, reducedMotion, rewards) {
     const context = canvas.getContext("2d");
     const card = {
       element, body, face, canvas, context, grain: null, flakes: makeFlakes(3217 + index * 1879),
+      glitterPose: {},
       x: 0, y: 0, lift: 0, targetX: 0, targetY: 0, targetLift: 0,
       pointerInside: false, scratching: false, coinMotionAt: null, revealed: false,
     };
+    canvas.addEventListener("contextrestored", () => {
+      const lastMotion = card.glitterPose.motion;
+      card.glitterPose = {};
+      if (!card.revealed && card.grain) paintGlitter(card, lastMotion);
+    });
     const area = element.querySelector(".scratch-card__scratch-area");
     const marks = area.querySelector(".scratch-card__marks");
     const pattern = displayPatterns[index % displayPatterns.length];
@@ -174,9 +194,14 @@ function createScratchCards(stage, reducedMotion, rewards) {
       },
       onRevealComplete() {
         card.revealed = true;
+        card.grain = null;
+        card.flakes.length = 0;
         element.setAttribute("aria-label", `${label}. ${card.result.label}`);
         showResults(card);
-        if (cards.every(option => option.revealed)) restartButton.hidden = false;
+        if (cards.every(option => option.revealed)) {
+          grainTextures.clear();
+          restartButton.hidden = false;
+        }
       },
     });
 
@@ -268,8 +293,6 @@ function createScratchCards(stage, reducedMotion, rewards) {
     if (!context || !grain) return;
     const { width: textureWidth, height: textureHeight } = canvas;
     const flakeScale = textureWidth / minTextureWidth;
-    context.clearRect(0, 0, textureWidth, textureHeight);
-    context.drawImage(grain, 0, 0);
     const { m13 = 0, m23 = 0, m12 = 0, m41 = 0, m42 = 0, m43 = 0 } = motion ?? {};
     const yaw = -m13;
     const pitch = m23;
@@ -278,22 +301,36 @@ function createScratchCards(stage, reducedMotion, rewards) {
     const lightY = 0.38 + card.y * 0.52 + pitch * 0.95 - m42 * 0.004;
     const lightAngle = card.x * 3.5 - card.y * 3 + yaw * 9.5 + pitch * 7.5 + roll * 12 + m43 * 0.044;
     const gain = (0.70 + card.lift * 0.52) * (1 + m43 * 0.024);
+    const last = card.glitterPose;
+    if (last.x === lightX && last.y === lightY && last.angle === lightAngle && last.gain === gain) return;
 
+    context.clearRect(0, 0, textureWidth, textureHeight);
+    context.drawImage(grain, 0, 0);
+    let appliedAlpha;
+    let appliedColor;
     for (const flake of card.flakes) {
-      const near = Math.exp(-4.6 * ((flake.x - lightX) ** 2 + (flake.y - lightY) ** 2));
       const orientation = Math.max(0, Math.cos(flake.phase + lightAngle));
+      const near = orientation === 0 ? 0 : Math.exp(-4.6 * ((flake.x - lightX) ** 2 + (flake.y - lightY) ** 2));
       const shine = orientation ** 8 * (0.28 + 0.72 * near) * flake.strength;
       const pulse = shine * gain;
       const x = flake.x * textureWidth;
       const y = flake.y * textureHeight;
       const radius = flake.size * (0.80 + pulse * 0.68) * flakeScale;
-      context.globalAlpha = clamp(0.18 + pulse * 1.46);
-      context.fillStyle = glitterColors[pulse > 0.38 ? 4 : flake.tone];
+      const alpha = clamp(0.18 + pulse * 1.46);
+      const color = glitterColors[pulse > 0.38 ? 4 : flake.tone];
+      if (alpha !== appliedAlpha) {
+        context.globalAlpha = alpha;
+        appliedAlpha = alpha;
+      }
+      if (color !== appliedColor) {
+        context.fillStyle = color;
+        appliedColor = color;
+      }
       if (flake.size < 2.25) {
         context.fillRect(x, y, radius, radius * 0.77);
       } else {
-        const dx = Math.cos(flake.angle) * radius;
-        const dy = Math.sin(flake.angle) * radius;
+        const dx = flake.angleX * radius;
+        const dy = flake.angleY * radius;
         if (pulse > 0.54) {
           const haloSize = radius * 2.4;
           const glow = context.createRadialGradient(x, y, 0, x, y, haloSize);
@@ -301,7 +338,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
           glow.addColorStop(1, "#72a4ff00");
           context.fillStyle = glow;
           context.fillRect(x - haloSize, y - haloSize, haloSize * 2, haloSize * 2);
-          context.fillStyle = glitterColors[4];
+          context.fillStyle = appliedColor;
         }
         context.beginPath();
         context.moveTo(x - dx, y - dy);
@@ -313,6 +350,11 @@ function createScratchCards(stage, reducedMotion, rewards) {
       }
     }
     context.globalAlpha = 1;
+    last.x = lightX;
+    last.y = lightY;
+    last.angle = lightAngle;
+    last.gain = gain;
+    last.motion = motion;
   }
 
   function sizeCardTexture(card, width) {
@@ -325,6 +367,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
     card.grain = grainTextures.get(pixels);
     card.canvas.width = pixels;
     card.canvas.height = height;
+    card.glitterPose = {};
     paintGlitter(card);
   }
 
@@ -348,7 +391,8 @@ function createScratchCards(stage, reducedMotion, rewards) {
       cardFrame = 0;
       return;
     }
-    const gain = 1 - Math.exp(-Math.max(0, time - cardTime) / 59);
+    const elapsed = Math.max(0, time - cardTime);
+    let gain;
     cardTime = time;
     const sinceGlitter = time - glitterTime;
     const repaint = sinceGlitter >= glitterInterval;
@@ -357,7 +401,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
     cards.forEach((card, index) => {
       const distance = Math.abs(card.targetX - card.x) + Math.abs(card.targetY - card.y) + Math.abs(card.targetLift - card.lift);
       if (distance) {
-        const amount = distance < 0.005 ? 1 : gain;
+        const amount = distance < 0.005 ? 1 : (gain ??= 1 - Math.exp(-elapsed / 59));
         card.x = mix(card.x, card.targetX, amount);
         card.y = mix(card.y, card.targetY, amount);
         card.lift = mix(card.lift, card.targetLift, amount);

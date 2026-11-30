@@ -52,17 +52,21 @@ function applyFaceProjection(geometry) {
   const positions = geometry.getAttribute("position");
   geometry.computeBoundingBox();
   const { min, max } = geometry.boundingBox;
+  const spanX = max.x - min.x;
+  const spanY = max.y - min.y;
+  const faceDepth = max.z - 0.0001;
   const coordinates = [];
+  const front = new Uint8Array(positions.count);
   for (let index = 0; index < positions.count; index++) {
     coordinates.push(
-      (positions.getX(index) - min.x) / (max.x - min.x),
-      (positions.getY(index) - min.y) / (max.y - min.y),
+      (positions.getX(index) - min.x) / spanX,
+      (positions.getY(index) - min.y) / spanY,
     );
+    front[index] = positions.getZ(index) >= faceDepth;
   }
   geometry.setAttribute("uv", new Float32BufferAttribute(coordinates, 2));
 
   // Only triangles on the flat face receive the image. The bevel and edge stay metallic.
-  const isFront = (index) => positions.getZ(index) >= max.z - 0.0001;
   const original = geometry.getIndex().array;
   const metal = [];
   const face = [];
@@ -70,7 +74,7 @@ function applyFaceProjection(geometry) {
     const a = original[index];
     const b = original[index + 1];
     const c = original[index + 2];
-    const group = isFront(a) && isFront(b) && isFront(c) ? face : metal;
+    const group = front[a] && front[b] && front[c] ? face : metal;
     group.push(a, b, c);
   }
   geometry.setIndex([...metal, ...face]);
@@ -154,9 +158,11 @@ export async function createScratchCoin(icon, color) {
 
   return function renderCoin(pitch, yaw, roll) {
     if (context.isContextLost()) return null;
-    if (!face.map) face.needsUpdate = true;
-    face.map = texture;
-    metal.color.copy(tint);
+    if (face.map !== texture) {
+      if (!face.map) face.needsUpdate = true;
+      face.map = texture;
+      metal.color.copy(tint);
+    }
     model.rotation.set(0.19 + pitch, -0.46 + yaw, -0.17 + roll);
     renderer.render(scene, camera);
     return canvas;

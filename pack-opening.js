@@ -51,6 +51,7 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
   }
 
   function paintConfetti(elapsed, dt) {
+    const damping = Math.exp(-dt * 1.8);
     for (let index = confetti.length - 1; index >= 0; index--) {
       const piece = confetti[index];
       piece.age += elapsed;
@@ -60,7 +61,7 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
       }
       if (piece.age < 0) continue;
 
-      piece.vx *= Math.exp(-dt * 1.8);
+      piece.vx *= damping;
       piece.vy += piece.gravity * dt;
       piece.x += piece.vx * dt;
       piece.y += piece.vy * dt;
@@ -88,27 +89,28 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
       const time = age / unwindTime;
       const unwind = time * time * (3 - 2 * time);
       const freeTime = pin ? 0 : age - ribbon.releasedAt;
+      const driftX = anchorX + 110 * scale * freeTime;
+      const driftY = anchorY + scale * (-36 * freeTime + 690 * freeTime ** 2);
       for (const [index, point] of points.entries()) {
         const tail = 1 - index / sliceCount;
         const distance = tail * width * scale;
         point.lastX = point.x;
         point.lastY = point.y;
-        point.x = anchorX + 110 * scale * freeTime
-          + (point.startX - end.startX) * (1 - unwind) - distance * 0.91 * unwind;
-        point.y = anchorY + scale * (-36 * freeTime + 690 * freeTime ** 2)
-          + (point.startY - end.startY) * (1 - unwind) - distance * (0.12 + 0.14 * tail) * unwind;
+        point.x = driftX + (point.startX - end.startX) * (1 - unwind) - distance * 0.91 * unwind;
+        point.y = driftY + (point.startY - end.startY) * (1 - unwind) - distance * (0.12 + 0.14 * tail) * unwind;
       }
       return;
     }
 
     const damping = Math.exp(-3.1 * dt);
+    const fall = dt * dt * 2300 * scale;
     for (const point of points) {
       const vx = (point.x - point.lastX) * damping;
       const vy = (point.y - point.lastY) * damping;
       point.lastX = point.x;
       point.lastY = point.y;
       point.x += vx;
-      point.y += vy + dt * dt * 2300 * scale;
+      point.y += vy + fall;
     }
 
     if (pin) {
@@ -117,6 +119,7 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
     }
 
     const rest = sliceWidth * scale;
+    const bendRest = rest * 1.68;
     for (let iteration = 0; iteration < 9; iteration++) {
       for (let index = sliceCount - 1; index >= 0; index--) {
         const a = points[index];
@@ -140,7 +143,7 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
           const spanX = b.x - previous.x;
           const spanY = b.y - previous.y;
           const span = Math.hypot(spanX, spanY) || 1;
-          const bend = Math.max(0, (rest * 1.68 - span) / span) * 0.2;
+          const bend = Math.max(0, (bendRest - span) / span) * 0.2;
           previous.x -= spanX * bend;
           previous.y -= spanY * bend;
           if (!heldEnd) {

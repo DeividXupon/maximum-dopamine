@@ -19,10 +19,12 @@ function createPackShadow(canvas, silhouette, { width, height }) {
     ];
   });
 
-  return function draw(float, orientation, projectionScale) {
-    const lift = -float.m42 * projectionScale;
-    const groundX = floorCenterX + float.m41 * projectionScale;
-    const groundY = floorCenterY + float.m43 * projectionScale * floorPerspective;
+  let lastPose;
+
+  function paint([floatX, floatY, floatZ, m11, m12, m13, m21, m22, m23, projectionScale]) {
+    const lift = -floatY * projectionScale;
+    const groundX = floorCenterX + floatX * projectionScale;
+    const groundY = floorCenterY + floatZ * projectionScale * floorPerspective;
     const distanceToFloor = height / 2 + 28 + lift;
 
     shadow.resetTransform();
@@ -33,10 +35,10 @@ function createPackShadow(canvas, silhouette, { width, height }) {
     shadow.globalAlpha = 0.19 / sampleCount;
     shadow.fillStyle = "#252130";
     for (const [lightX, lightZ] of lightSamples) {
-      const a = orientation.m11 - lightX * orientation.m12;
-      const b = (orientation.m13 - lightZ * orientation.m12) * floorPerspective;
-      const c = orientation.m21 - lightX * orientation.m22;
-      const d = (orientation.m23 - lightZ * orientation.m22) * floorPerspective;
+      const a = m11 - lightX * m12;
+      const b = (m13 - lightZ * m12) * floorPerspective;
+      const c = m21 - lightX * m22;
+      const d = (m23 - lightZ * m22) * floorPerspective;
       const x = groundX + lightX * distanceToFloor - (a * width + c * height) / 2;
       const y = groundY + lightZ * distanceToFloor * floorPerspective - (b * width + d * height) / 2;
       shadow.setTransform(a, b, c, d, x, y);
@@ -54,5 +56,17 @@ function createPackShadow(canvas, silhouette, { width, height }) {
     ambientFalloff.addColorStop(1, "#24212f00");
     shadow.fillStyle = ambientFalloff;
     shadow.fillRect(-ambientRadius, -ambientRadius, ambientRadius * 2, ambientRadius * 2);
+  }
+
+  canvas.addEventListener("contextrestored", () => {
+    if (lastPose) paint(lastPose);
+  });
+
+  return function draw(float, orientation, projectionScale) {
+    const { m11, m12, m13, m21, m22, m23 } = orientation;
+    const pose = [float.m41, float.m42, float.m43, m11, m12, m13, m21, m22, m23, projectionScale];
+    if (lastPose && pose.every((value, index) => value === lastPose[index])) return;
+    paint(pose);
+    lastPose = pose;
   };
 }
