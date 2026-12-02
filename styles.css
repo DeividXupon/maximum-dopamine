@@ -32,13 +32,7 @@
   initial-value: 0deg;
 }
 
-@property --emblem-scale-x {
-  syntax: "<number>";
-  inherits: true;
-  initial-value: 1;
-}
-
-@property --emblem-scale-y {
+@property --emblem-scale {
   syntax: "<number>";
   inherits: true;
   initial-value: 1;
@@ -80,6 +74,14 @@ body {
   z-index: 1;
   isolation: isolate;
   perspective: 800px;
+}
+
+.display[data-pack-loading] {
+  opacity: 0;
+}
+
+.display[data-pack-loading] :is(.pack, .pack__cut-guide, .pack__cut-gesture) {
+  animation-play-state: paused;
 }
 
 .pack-shadow {
@@ -198,7 +200,7 @@ body {
 }
 
 .pack__emblem {
-  transform: translate3d(-50%, -50%, 14cqw) scale(var(--emblem-scale-x, 1), var(--emblem-scale-y, 1));
+  transform: translate3d(-50%, -50%, 14cqw) scale(var(--emblem-scale, 1));
   pointer-events: none;
 }
 
@@ -232,7 +234,7 @@ body {
   translate:
     calc(-50% + 6.5cqw - 8cqw * sin(var(--tilt-y, 0deg)))
     calc(-50% + 8cqw + 8cqw * sin(var(--tilt-x, 0deg)));
-  scale: calc(1.025 * var(--emblem-scale-x, 1)) calc(.96 * var(--emblem-scale-y, 1));
+  scale: calc(1.025 * var(--emblem-scale, 1)) calc(.96 * var(--emblem-scale, 1));
   filter: brightness(0) blur(2.25cqw);
   opacity: .29;
 }
@@ -264,7 +266,7 @@ body {
 .pack__brand {
   display: block;
   align-self: center;
-  width: 40%;
+  width: 49.3%;
   height: auto;
   translate: 0 2.5cqw;
 }

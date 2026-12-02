@@ -19,6 +19,7 @@ function createPackTear(pack, foil, shine, { width, height }) {
 
   let frame = 0;
   let lastTime = 0;
+  let packWidth = pack.clientWidth;
   let progress = 0;
   let target = 0;
   let pullY = 0;
@@ -222,9 +223,7 @@ function createPackTear(pack, foil, shine, { width, height }) {
   }
 
   function render() {
-    if (!progress) return;
-    const packWidth = pack.clientWidth;
-    if (!packWidth) return;
+    if (!progress || !packWidth) return;
     canvas.hidden = false;
     const scale = Math.min(devicePixelRatio || 1, 2) * packWidth / width;
     const pixelWidth = Math.ceil(effectWidth * scale);
@@ -247,6 +246,7 @@ function createPackTear(pack, foil, shine, { width, height }) {
   canvas.addEventListener("contextrestored", () => { renderRevision++; });
 
   function release() {
+    packAudio.stop("tear");
     const wasTearing = pack.hasAttribute("data-tearing");
     pack.removeAttribute("data-tearing");
     pack.removeAttribute("data-cut-ready");
@@ -256,10 +256,13 @@ function createPackTear(pack, foil, shine, { width, height }) {
 
   function finishCut() {
     open = true;
+    packAudio.stop("tear");
+    packAudio.play("pop");
     pack.dataset.cutState = "open";
     pack.removeAttribute("data-cut-ready");
     pack.setAttribute("aria-label", "Pacote aberto da Brasil Bitcoin");
     status.textContent = "Pacote aberto. Quatro raspadinhas.";
+    setScratchGuidance();
     openingEffects.start(stripCurve(width, stripLift(width)), pointer);
     if (!pointer) release();
   }
@@ -316,7 +319,8 @@ function createPackTear(pack, foil, shine, { width, height }) {
       return;
     }
     const reached = pointer.start + (pointer.x - pointer.startX) * pointer.scale / width;
-    target = Math.max(target, reached >= 0.88 ? 1 : reached);
+    if (reached > target) packAudio.move("tear");
+    target = Math.max(target, reached >= 0.7 ? 1 : reached);
     if (target > 0) schedule();
   });
 
@@ -340,5 +344,8 @@ function createPackTear(pack, foil, shine, { width, height }) {
   });
   reducedMotion.addEventListener("change", schedule);
 
-  return render;
+  return () => {
+    packWidth = pack.clientWidth;
+    render();
+  };
 }

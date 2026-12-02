@@ -92,10 +92,10 @@ async function showEmblem() {
     object.material = new MeshPhysicalMaterial({
       color: 0xe3f0ff,
       metalness: original.metalness,
-      roughness: 0.145,
+      roughness: 0.23,
       ior: 1.62,
-      clearcoat: 1,
-      clearcoatRoughness: 0.088,
+      clearcoat: 0.7,
+      clearcoatRoughness: 0.15,
       iridescence: 0.24,
       iridescenceIOR: 1.35,
       iridescenceThicknessMinimum: 165,
@@ -119,13 +119,21 @@ async function showEmblem() {
   let lastPitch;
   let lastYaw;
   let viewport;
+  let finishFirstFrame;
+  const firstFrame = new Promise(resolve => { finishFirstFrame = resolve; });
 
   function render(force = false) {
-    if (context.isContextLost()) return;
+    if (context.isContextLost()) {
+      finishFirstFrame();
+      return;
+    }
     const { x: pitch, y: yaw } = pivot.rotation;
     if (!force && pitch === lastPitch && yaw === lastYaw) return;
     renderer.render(scene, camera);
-    emblem.toggleAttribute("data-rendered", true);
+    if (!emblem.hasAttribute("data-rendered")) {
+      emblem.setAttribute("data-rendered", "");
+      finishFirstFrame();
+    }
     lastPitch = pitch;
     lastYaw = yaw;
   }
@@ -156,6 +164,7 @@ async function showEmblem() {
 
   canvas.addEventListener("webglcontextlost", () => {
     delete emblem.dataset.rendered;
+    finishFirstFrame();
   });
   canvas.addEventListener("webglcontextrestored", () => {
     refreshReflections();
@@ -172,8 +181,9 @@ async function showEmblem() {
   );
   resize();
   new ResizeObserver(resize).observe(emblem);
+  return firstFrame;
 }
 
-showEmblem().catch((error) => {
+export const emblemReady = showEmblem().catch((error) => {
   console.warn("Não foi possível exibir o logo em 3D.", error);
 });

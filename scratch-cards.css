@@ -24,12 +24,10 @@
 
 .scratch-cards__restart {
   position: absolute;
-  top: var(--scratch-restart-top);
-  left: 50%;
-  z-index: 90;
-  height: var(--scratch-restart-height);
-  box-sizing: border-box;
-  padding: 0 1.1rem;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+  min-height: 44px;
+  padding: 0 clamp(.55rem, 3vw, 1.1rem);
   border: 0;
   border-radius: .55rem;
   background: #1f3e9c;
@@ -37,7 +35,6 @@
   color: #fff;
   font: 560 .875rem / 1 "Inter", system-ui, sans-serif;
   white-space: nowrap;
-  translate: -50% 0;
   cursor: pointer;
   pointer-events: auto;
 }
@@ -53,6 +50,7 @@
 
 .scratch-card {
   --card-lift: 0;
+  --scratch-float-ease-time: 650ms;
   --float-strength: calc(0.5 * var(--scratch-float-weight));
   --card-wave: calc(var(--float-height-wave) * var(--scratch-float-weight));
   position: absolute;
@@ -67,6 +65,7 @@
   text-align: start;
   transform-style: preserve-3d;
   font-family: "Inter", system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
   -webkit-user-select: none;
   user-select: none;
   pointer-events: none;
@@ -221,7 +220,7 @@
 
 .scratch-card__print img {
   display: block;
-  width: 54%;
+  width: 66.6%;
   height: auto;
   opacity: 0.98;
 }
@@ -280,6 +279,10 @@
     transition: filter 230ms ease-out;
   }
 
+  .scratch-card__face::after {
+    transition: border-color 180ms ease-out, box-shadow 180ms ease-out;
+  }
+
   .scratch-card {
     transition: --scratch-float-weight 650ms ease-out;
   }
@@ -288,14 +291,14 @@
     --scratch-float-weight: 1;
     animation: float var(--float-duration) linear var(--scratch-float-delay) infinite;
     transition:
-      --scratch-float-weight 650ms ease-out,
+      --scratch-float-weight var(--scratch-float-ease-time) ease-out,
       --scratch-width 490ms cubic-bezier(0.22, 0.77, 0.28, 1),
       transform 490ms cubic-bezier(0.22, 0.77, 0.28, 1);
   }
 
   .scratch-card[aria-pressed="true"][data-scratch-started] {
-    --float-strength: 0;
-    --card-wave: 0;
+    --scratch-float-weight: 0;
+    --scratch-float-ease-time: 0s;
     animation-play-state: paused;
   }
 }

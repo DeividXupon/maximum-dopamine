@@ -1,5 +1,4 @@
 const scratchAmountFormat = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 8 });
-const scratchValueFormat = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
 function paintDisplayPattern(context, pattern, width, height) {
   if (pattern === "dots") {
@@ -60,7 +59,7 @@ function paintDisplayPattern(context, pattern, width, height) {
   context.stroke();
 }
 
-function createScratchResult({ coin, value, amount, color }, { width, height }, pattern, onArtworkChange) {
+function createScratchResult({ coin, amount, color }, { width, height }, pattern, onArtworkChange) {
   const artwork = document.createElement("canvas");
   artwork.width = width;
   artwork.height = height;
@@ -77,7 +76,6 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
   const coinWidth = Math.min(width, Math.ceil(615 * scaleX) + 1) - coinLeft;
   const coinHeight = Math.min(backdrop.height, Math.ceil(611 * scaleY) + 1) - coinTop;
   const quantity = scratchAmountFormat.format(amount);
-  const price = scratchValueFormat.format(value);
   const tint = typeof color === "string" && /^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(color)
     ? `#${color.replace(/^#/, "")}` : "#4068be";
   const icon = new Image();
@@ -137,23 +135,11 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
     context.textAlign = "left";
     context.fillStyle = "#ffffff";
     context.font = "650 76px Inter, system-ui, sans-serif";
-    context.fillText(coin, 49, 720, 307);
-
-    context.font = "580 42px Inter, system-ui, sans-serif";
-    const priceWidth = Math.min(229, context.measureText(price).width) + 44;
-    const pillLeft = 623 - priceWidth;
-    context.fillStyle = "#0912325c";
-    context.beginPath();
-    context.roundRect(pillLeft, 689, priceWidth, 62, 15);
-    context.fill();
-    context.fillStyle = "#fff";
-    context.textAlign = "center";
-    context.fillText(price, pillLeft + priceWidth / 2, 721, priceWidth - 44);
+    context.fillText(coin, 49, 720, 574);
 
     context.fillStyle = "#ffffff45";
     context.fillRect(49, 795, 574, 2);
     context.fillStyle = "#e7edff";
-    context.textAlign = "left";
     context.font = "480 37px Inter, system-ui, sans-serif";
     context.fillText("Quantidade", 49, 865, 217);
     context.fillStyle = "#ffffff";
@@ -219,5 +205,5 @@ function createScratchResult({ coin, value, amount, color }, { width, height }, 
   }).catch((error) => {
     console.warn("Não foi possível exibir a moeda em 3D.", error);
   });
-  return { artwork, animate, label: `${quantity} ${coin}, valor em reais ${price}` };
+  return { artwork, animate, label: `${quantity} ${coin}` };
 }

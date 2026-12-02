@@ -1,0 +1,47 @@
+.stage {
+  --scratch-guidance-top: max(clamp(3.5rem, 9svh, 5.5rem), calc(env(safe-area-inset-top) + 3.5rem));
+  --scratch-guidance-height: 2.75rem;
+  --scratch-scene-top: calc(var(--scratch-guidance-top) + var(--scratch-guidance-height) + .5rem);
+  padding-block-start: var(--scratch-scene-top);
+}
+
+.stage .display {
+  max-inline-size: max(0px, calc((100svh - var(--scratch-scene-top) - 1.75rem) * 5 / 7));
+}
+
+.scratch-guidance {
+  position: absolute;
+  z-index: 4;
+  inset-inline: 0;
+  inset-block-start: var(--scratch-guidance-top);
+  inline-size: min(calc(100% - 2rem), 28rem);
+  min-block-size: var(--scratch-guidance-height);
+  margin: 0 auto;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  opacity: 0;
+  filter: blur(8px);
+  translate: 0 -.35rem;
+  transition: opacity 170ms ease-in, filter 170ms ease-in, translate 170ms ease-in;
+  color: var(--scratch-guidance-ink, #17233d);
+  font: 420 clamp(1.0625rem, 2.2vw, 1.375rem) / 1.3 "Inter", system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+
+.scratch-guidance[data-visible] {
+  opacity: 1;
+  filter: blur(0);
+  translate: 0;
+  transition: opacity 280ms ease-out, filter 280ms ease-out, translate 280ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scratch-guidance,
+  .scratch-guidance[data-visible] {
+    filter: none;
+    translate: none;
+    transition: none;
+  }
+}

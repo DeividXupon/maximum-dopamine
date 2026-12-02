@@ -47,3 +47,37 @@ A versão ao fim da primeira rodada serviu de nova referência. O revisor compar
 | Configurações da viewport no ensaio do emblema | 48 | 5 |
 
 As 26.400 amostras de projeção e os bytes RGBA do relevo em 21 tamanhos coincidiram. Os testes de Canvas simulados compararam 224 quadros da moeda, incluindo trocas de destino e recuperação de contexto, e os estados de desenho do lacre com e sem filtro. Os UVs e a ordem dos triângulos foram preservados na comparação com o modelo de moeda do projeto.
+
+## Terceira rodada
+
+- **Confetes da abertura e do prêmio.** Cada quadro salva e restaura o estado do Canvas uma vez para o lote de confetes. Cada peça parte da mesma matriz de escala do Canvas. Peças consecutivas com a mesma cor ou opacidade reutilizam esses estados, e as peças expiradas são compactadas no fim do laço, na mesma ordem de desenho.
+- **Matrizes do glitter.** Cada carta reaproveita a leitura numérica enquanto o valor CSS de `transform` for idêntico. As leituras continuam agrupadas antes das alterações de pose e ocorrem na mesma cadência.
+
+| Operação no ensaio em Node.js | Antes | Depois |
+| --- | ---: | ---: |
+| Chamadas a `save` em 105 quadros da abertura, incluindo a fita | 23.852 | 184 |
+| Chamadas a `save` em 100 quadros dos confetes do prêmio | 10.805 | 99 |
+| Atribuições de `globalAlpha` nos 100 quadros do prêmio | 10.805 | 3.178 |
+| Construções de `DOMMatrixReadOnly` em 180 quadros das cartas | 203 | 34 |
+
+Os ensaios da abertura e do prêmio usaram a mesma semente, relógio e mudanças de densidade e dimensões do Canvas. A ordem de desenho, as transformações, a cor e a opacidade de cada peça coincidiram. O ensaio das cartas comparou as leituras de estilo e as entradas do glitter e da moeda durante seleção, raspagem e revelação.
+
+## Chrome DevTools com CPU 6× mais lenta
+
+- **Texturas das cartas.** Um Web Worker calcula as texturas da abertura e da seleção antes de serem usadas. Ele transfere a memória dos pixels para o navegador aproveitar a mesma pintura. A geração síncrona atende quando a textura ainda está sendo preparada ou o Worker está indisponível.
+- **Raspagem.** A redução da imagem para medir a cobertura usa o Canvas acelerado, seguido da leitura da amostra de 96 × 137. Em 20 amostras de traços comparadas no Chrome, os canais alfa e a decisão de revelar aos 60% coincidiram com os do modo anterior.
+- **Pacote e lacre.** A geração das normais reaproveita senos e cossenos por linha e coluna. Os 90.720 valores do campo de normais coincidiram bit a bit e os alfas do reflexo coincidiram em 340 poses. A largura usada no efeito do lacre é atualizada pelo observador de tamanho e na restauração da embalagem.
+
+Foram feitas três execuções antes e três depois com cache aquecido, toque emulado em 390 × 844 com DPR 2 e CPU 6× mais lenta pelo protocolo do Chrome DevTools. O ensaio percorreu o rasgo com pausa e retomada, escolha da carta, raspagem, prêmio e revelação das quatro cartas. As medidas são medianas das três execuções e representam intervalos entre callbacks de `requestAnimationFrame` no Chrome local.
+
+| Etapa | P95 antes | P95 depois | Pico antes | Pico depois |
+| --- | ---: | ---: | ---: | ---: |
+| Carregamento | 133,3 ms | 83,3 ms | 150,0 ms | 83,3 ms |
+| Rasgo retomado | 33,4 ms | 16,7 ms | 33,4 ms | 16,8 ms |
+| Abertura do pacote | 33,3 ms | 16,8 ms | 83,4 ms | 33,4 ms |
+| Seleção da carta | 50,0 ms | 33,3 ms | 150,0 ms | 33,4 ms |
+| Raspagem | 33,3 ms | 16,8 ms | 33,4 ms | 33,3 ms |
+
+Nas três execuções finais, o Chrome registrou zero tarefas acima de 50 ms entre o primeiro rasgo e a tela de resultado. O carregamento concentrou as tarefas longas restantes.
+
+Uma execução adicional em um perfil novo do Chrome completou o fluxo, com uma tarefa de 1.502 ms na inicialização do emblema 3D e outra de 362 ms no primeiro uso da raspagem. O custo de primeira execução ainda merece atenção em dispositivos lentos.

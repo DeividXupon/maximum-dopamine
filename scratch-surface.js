@@ -9,7 +9,7 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
   const sampleWidth = 96;
   const sampleHeight = Math.round(sampleWidth * marks.height / marks.width);
   const revealColor = "#e3f0ff";
-  const revealThreshold = 0.75;
+  const revealThreshold = 0.6;
   const revealDuration = 520;
   const brushScale = marks.width / 576;
   const nibScale = brushScale * 2.5025;
@@ -188,7 +188,7 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
       const sample = document.createElement("canvas");
       sample.width = sampleWidth;
       sample.height = sampleHeight;
-      sampler = sample.getContext("2d", { willReadFrequently: true });
+      sampler = sample.getContext("2d", { willReadFrequently: false });
     }
     if (!sampler) return;
     const included = getFacePixels();
@@ -398,6 +398,7 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
 
   function stop() {
     if (pointer === null) return;
+    packAudio.stop("scratch");
     const id = pointer;
     pointer = null;
     if (strokeLength > 0 && !area.hasAttribute("data-revealed")) {
@@ -448,10 +449,12 @@ function createScratchSurface(area, isEnabled, reducedMotion, {
   area.addEventListener("pointermove", (event) => {
     if (event.pointerId !== pointer) return;
     event.stopPropagation();
+    const lengthBeforeMove = strokeLength;
     const project = mapPointer();
     const points = event.getCoalescedEvents?.() ?? [];
     for (const sample of points) scratch(project(sample));
     scratch(project(event));
+    if (strokeLength > lengthBeforeMove) packAudio.move("scratch");
   });
 
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {

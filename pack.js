@@ -1,5 +1,6 @@
 const stage = document.querySelector(".stage");
 const pack = document.querySelector(".pack");
+const display = pack.closest(".display");
 const title = pack.querySelector("h1");
 const titleText = title.querySelector("span");
 const foil = document.querySelector(".pack__foil");
@@ -78,13 +79,21 @@ function syncPackEffects() {
   if (!reducedMotion.matches) effectsFrame = requestAnimationFrame(animatePackEffects);
 }
 
+function surfacePhase(angle) {
+  return { sin: Math.sin(angle), cos: Math.cos(angle) };
+}
+
+function sineSum(a, b) {
+  return a.sin * b.cos + a.cos * b.sin;
+}
+
 function surfaceColumn(x) {
   return {
     shoulder: x ** 6,
     fullness: 0.17 * (1 - x * x),
-    wave: 4 * x,
-    fineFold: 6 * x,
-    pleat: Math.PI * teeth * (x + 1),
+    wave: surfacePhase(4 * x),
+    fineFold: surfacePhase(6 * x),
+    pleat: surfacePhase(Math.PI * teeth * (x + 1)),
   };
 }
 
@@ -94,19 +103,19 @@ function surfaceRow(y) {
   return {
     curvature,
     fullness: 0.085 * curvature,
-    wave: 3 * y,
-    fold: 8 * y,
-    fineFold: 17 * y,
+    wave: surfacePhase(3 * y),
+    fold: surfacePhase(8 * y),
+    fineFold: surfacePhase(17 * y),
     pleatAmplitude: 0.0015 * seam,
   };
 }
 
 function surfaceHeight(column, row) {
   const fullness = column.fullness + row.fullness;
-  const waviness = 0.008 * Math.sin(column.wave + row.wave) * row.curvature;
-  const edgeFold = column.shoulder * (0.008 * Math.sin(row.fold + column.wave)
-    + 0.003 * Math.sin(row.fineFold - column.fineFold));
-  const pleats = row.pleatAmplitude * Math.sin(column.pleat + row.wave);
+  const waviness = 0.008 * sineSum(column.wave, row.wave) * row.curvature;
+  const fineFold = row.fineFold.sin * column.fineFold.cos - row.fineFold.cos * column.fineFold.sin;
+  const edgeFold = column.shoulder * (0.008 * sineSum(row.fold, column.wave) + 0.003 * fineFold);
+  const pleats = row.pleatAmplitude * sineSum(column.pleat, row.wave);
   return fullness + waviness + edgeFold + pleats;
 }
 
@@ -146,10 +155,12 @@ function drawReflections(pitchDegrees, yawDegrees) {
     // Two elongated studio lights, sampled in surface-normal space.
     const keyX = (x + 0.21 + y * 0.21) / 0.061;
     const keyY = (y + 0.026) / 0.144;
-    const key = 0.27 / ((1 + keyX ** 4) * (1 + keyY * keyY));
+    const keySquared = keyX * keyX;
+    const key = 0.27 / ((1 + keySquared * keySquared) * (1 + keyY * keyY));
     const rimX = (x - 0.289 - y * 0.12) / 0.03;
     const rimY = (y - 0.041) / 0.101;
-    const rim = 0.15 / ((1 + rimX ** 4) * (1 + rimY * rimY));
+    const rimSquared = rimX * rimX;
+    const rim = 0.15 / ((1 + rimSquared * rimSquared) * (1 + rimY * rimY));
 
     lightChannels[alpha] = 255 * (key + rim);
   }
@@ -369,7 +380,6 @@ function fitTitle() {
 }
 
 drawFoil();
-syncPackEffects();
 const redrawTear = createPackTear(pack, foil, shine, { width, height });
 foil.addEventListener("contextrestored", () => {
   foilPainted = false;
@@ -389,28 +399,23 @@ document.fonts.ready.then(fitTitle);
 
 const cutPitch = -11;
 let stagePointer = null;
-let emblemBounce;
+let emblemPulse;
 let emblemPress;
 
-function playEmblemBounce() {
+function playEmblemPulse() {
   if (reducedMotion.matches) return;
 
-  const style = getComputedStyle(pack);
-  const startX = style.getPropertyValue("--emblem-scale-x") || "1";
-  const startY = style.getPropertyValue("--emblem-scale-y") || "1";
-  emblemBounce?.cancel();
-  emblemBounce = pack.animate([
-    { offset: 0, "--emblem-scale-x": startX, "--emblem-scale-y": startY, easing: "cubic-bezier(.22, 0, .32, 1)" },
-    { offset: 0.18, "--emblem-scale-x": "0.909", "--emblem-scale-y": "1.0105", easing: "ease-in-out" },
-    { offset: 0.4, "--emblem-scale-x": "0.958", "--emblem-scale-y": "1.119", easing: "ease-in-out" },
-    { offset: 0.64, "--emblem-scale-x": "1.0175", "--emblem-scale-y": "0.9881", easing: "ease-in-out" },
-    { offset: 0.83, "--emblem-scale-x": "0.9979", "--emblem-scale-y": "1.0063", easing: "ease-in-out" },
-    { offset: 1, "--emblem-scale-x": "1", "--emblem-scale-y": "1" },
-  ], 420);
+  const startScale = getComputedStyle(pack).getPropertyValue("--emblem-scale") || "1";
+  emblemPulse?.cancel();
+  emblemPulse = pack.animate([
+    { "--emblem-scale": startScale, easing: "ease-out" },
+    { offset: 0.35, "--emblem-scale": "0.982", easing: "ease-out" },
+    { "--emblem-scale": "1" },
+  ], 180);
 }
 
 pack.addEventListener("pointerenter", (event) => {
-  if (event.pointerType === "mouse" && emblemBounce?.playState !== "running") playEmblemBounce();
+  if (event.pointerType === "mouse" && emblemPulse?.playState !== "running") playEmblemPulse();
 });
 
 pack.addEventListener("pointerdown", (event) => {
@@ -431,14 +436,14 @@ pack.addEventListener("pointermove", (event) => {
   if (!isNearEmblemPress(event)) clearEmblemPress(event);
 });
 pack.addEventListener("pointerup", (event) => {
-  if (isNearEmblemPress(event) && event.button === 0) playEmblemBounce();
+  if (isNearEmblemPress(event) && event.button === 0) playEmblemPulse();
   clearEmblemPress(event);
 });
 pack.addEventListener("pointercancel", clearEmblemPress);
 pack.addEventListener("pointerleave", clearEmblemPress);
 
 function followPointer() {
-  if (reducedMotion.matches || pack.dataset.cutState === "open" || pack.hasAttribute("data-tearing")) return;
+  if (display.inert || reducedMotion.matches || pack.dataset.cutState === "open" || pack.hasAttribute("data-tearing")) return;
   if (!stagePointer) {
     setTiltTarget(0, 0);
     return;
@@ -469,7 +474,56 @@ stage.addEventListener("pointerleave", () => {
   followPointer();
 });
 reducedMotion.addEventListener("change", () => {
-  if (reducedMotion.matches) emblemBounce?.cancel();
+  if (reducedMotion.matches) emblemPulse?.cancel();
   setTiltTarget(pack.hasAttribute("data-tearing") && !reducedMotion.matches ? cutPitch : 0, 0);
-  syncPackEffects();
+  if (!display.hasAttribute("data-pack-loading")) syncPackEffects();
 });
+
+async function showPackWhenReady() {
+  const preview = new Image();
+  preview.src = "assets/logo-bb-3d-preview.png?v=light-blue-emblem";
+  await Promise.allSettled([
+    pack.querySelector(".pack__brand").decode(),
+    preview.decode(),
+    document.fonts.load('350 20px "Inter"', titleText.textContent),
+    document.fonts.load('730 16px "Doto"', pack.querySelector(".pack__print p").textContent),
+    import("./pack-model.js?v=firm-emblem").then(({ emblemReady }) => emblemReady),
+  ]);
+
+  drawFoil();
+  fitTitle();
+  syncPackEffects();
+  await new Promise(requestAnimationFrame);
+  display.removeAttribute("data-pack-loading");
+
+  if (!reducedMotion.matches) {
+    const entrance = display.animate([
+      {
+        opacity: 0,
+        transform: "perspective(900px) translate3d(0, 46px, -70px) rotateX(15deg) rotateZ(-5deg) scale(.90)",
+        easing: "cubic-bezier(.22,.69,.28,1)",
+      },
+      {
+        offset: 0.58, opacity: 1,
+        transform: "perspective(900px) translate3d(0, -7px, 0) rotateX(-3deg) rotateZ(1.4deg) scale(1.025)",
+        easing: "cubic-bezier(.28,.48,.4,1)",
+      },
+      {
+        offset: 0.82, opacity: 1,
+        transform: "perspective(900px) translate3d(0, 2px, 0) rotateX(0.8deg) rotateZ(-.35deg) scale(.997)",
+        easing: "ease-out",
+      },
+      { opacity: 1, transform: "perspective(900px) translate3d(0, 0, 0) rotateX(0deg) rotateZ(0deg) scale(1)" },
+    ], { duration: 760 });
+    const finishOnReduce = () => { if (reducedMotion.matches) entrance.finish(); };
+    reducedMotion.addEventListener("change", finishOnReduce);
+    await entrance.finished.catch(() => {});
+    reducedMotion.removeEventListener("change", finishOnReduce);
+  }
+
+  display.inert = false;
+  setScratchGuidance("open");
+  followPointer();
+}
+
+void showPackWhenReady();

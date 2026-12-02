@@ -2,7 +2,7 @@ function createTearLight(context, edgeY, width, reducedMotion) {
   const blues = ["#294ce1", "#486ef4", "#668cff", "#8dafff", "#bad5ff", "#e3f0ff"];
   const seamColors = [blues[0], blues[2], blues[5], blues[3], blues[1]];
   const wisps = [];
-  const maxWisps = 10;
+  const maxWisps = 15;
   const wispRampTime = 0.24;
   const beamIntensity = 3;
   const sampleInterval = 0.019;
@@ -13,6 +13,7 @@ function createTearLight(context, edgeY, width, reducedMotion) {
     [[0, "#edf6fffc"], [0.08, "#cfe4fff4"], [0.28, "#709dffd0"], [0.66, "#88b2ff81"], [1, "#a4c5ff00"]],
   ].map(stops => stops.map(([position, color]) => [position, color.slice(0, 7), parseInt(color.slice(7), 16) / 255]));
   let wispRampAge = 0;
+  let sparklePlayed = false;
   let beamOpacity = 0;
   let lastBeamOpacity;
   let beamColors;
@@ -145,6 +146,10 @@ function createTearLight(context, edgeY, width, reducedMotion) {
     beamOpacity = beamOpen ? Math.min(1, (extent - 8) / 72) : Math.max(0, beamOpacity - dt * 3.2);
 
     if (beamOpen) {
+      if (!sparklePlayed) {
+        sparklePlayed = true;
+        packAudio.play("sparkle");
+      }
       wispRampAge = Math.min(wispRampTime, wispRampAge + dt);
       const targetCount = Math.floor(maxWisps * (wispRampAge / wispRampTime));
       while (wisps.length < targetCount) {

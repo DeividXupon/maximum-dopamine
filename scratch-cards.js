@@ -1,13 +1,13 @@
-function createScratchCards(stage, reducedMotion, rewards) {
+function createScratchCards(stage, reducedMotion, rewards, celebrate) {
   const gallery = stage.querySelector(".scratch-cards");
+  const guidance = stage.querySelector(".scratch-guidance");
   const restartButton = gallery.querySelector(".scratch-cards__restart");
-  const restartHeight = 44;
-  restartButton.style.setProperty("--scratch-restart-height", `${restartHeight}px`);
   restartButton.addEventListener("click", () => window.location.reload());
   const awardedIndex = rewards.findIndex(reward => reward.selected === true);
   const cardRatio = 1.43;
   const minTextureWidth = 336;
   const grainTextures = new Map();
+  const pendingGrains = new Set();
   const flightDuration = 1.94;
   const glitterInterval = 1000 / 30;
   const ringSlots = [2, 1, 3, 0];
@@ -33,63 +33,30 @@ function createScratchCards(stage, reducedMotion, rewards) {
   let selectedCard = null;
   let selectionLocked = false;
   let choiceRevealed = false;
+  let resultsDismissed = false;
   let openedAt = 0;
   let flightFrame = 0;
   let cardFrame = 0;
   let cardTime = 0;
   let glitterTime = 0;
+  let grainWorker;
 
-  function generator(seed) {
-    return () => {
-      seed ^= seed << 13;
-      seed ^= seed >>> 17;
-      seed ^= seed << 5;
-      return (seed >>> 0) / 4294967296;
-    };
-  }
-
-  function makeGrain(width, height) {
+  function makeGrain(width, height, pixels) {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext("2d");
     if (!context) return;
-    const random = generator(93719);
-    let above = new Float32Array(width);
-    let current = new Float32Array(width);
-    let below = new Float32Array(width);
-    function fillRow(row) {
-      for (let x = 0; x < width; x++) row[x] = random();
-    }
-    const pixels = context.createImageData(width, height);
-    const data = pixels.data;
-    if (height > 2 && width > 2) {
-      fillRow(above);
-      fillRow(current);
-    }
-    for (let y = 1; y < height - 1; y++) {
-      fillRow(below);
-      for (let x = 1; x < width - 1; x++) {
-        const slope = (current[x - 1] - current[x + 1]) * 0.56
-          + (above[x] - below[x]) * 0.76;
-        const highlight = slope > 0;
-        const offset = (y * width + x) * 4;
-        data[offset] = highlight ? 203 : 3;
-        data[offset + 1] = highlight ? 223 : 15;
-        data[offset + 2] = highlight ? 255 : 55;
-        data[offset + 3] = Math.min(108, 10 + Math.abs(slope) * 93 + current[x] * 20);
-      }
-      const spare = above;
-      above = current;
-      current = below;
-      below = spare;
+    if (!pixels) {
+      pixels = context.createImageData(width, height);
+      fillScratchGrain(pixels);
     }
     context.putImageData(pixels, 0, 0);
     return canvas;
   }
 
   function makeFlakes(seed) {
-    const random = generator(seed);
+    const random = scratchRandom(seed);
     return Array.from({ length: 620 }, () => {
       const x = random();
       const y = random();
@@ -124,7 +91,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
             <span class="scratch-card__stamp" aria-hidden="true"></span>
             <canvas class="scratch-card__grain" aria-hidden="true"></canvas>
             <span class="scratch-card__print">
-              <img src="assets/brasil-bitcoin-branca.svg?v=wordmark" alt="Brasil Bitcoin" draggable="false">
+              <img src="assets/brasil-bitcoin-branca.svg?v=complete-logo" width="292" height="56" alt="Brasil Bitcoin" draggable="false">
               <span class="scratch-card__caption">
                 <span>Cripto grátis</span>
                 <strong>Raspadinha</strong>
@@ -149,7 +116,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
     const context = canvas.getContext("2d");
     const card = {
       element, body, face, canvas, context, grain: null, flakes: makeFlakes(3217 + index * 1879),
-      glitterPose: {},
+      glitterPose: {}, glitterTransform: null, glitterMatrix: null,
       x: 0, y: 0, lift: 0, targetX: 0, targetY: 0, targetLift: 0,
       pointerInside: false, scratching: false, coinMotionAt: null, revealed: false,
     };
@@ -174,6 +141,8 @@ function createScratchCards(stage, reducedMotion, rewards) {
         if (scratching) {
           element.setAttribute("data-scratch-started", "");
           for (const animation of layoutTransitions(element)) animation.finish();
+          card.cueReturn?.finish();
+          card.cueReturn = null;
           card.targetX = card.x;
           card.targetY = card.y;
           card.targetLift = card.lift;
@@ -197,11 +166,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
         card.grain = null;
         card.flakes.length = 0;
         element.setAttribute("aria-label", `${label}. ${card.result.label}`);
-        showResults(card);
-        if (cards.every(option => option.revealed)) {
-          grainTextures.clear();
-          restartButton.hidden = false;
-        }
+        if (card === selectedCard) showResults(card);
       },
     });
 
@@ -235,12 +200,20 @@ function createScratchCards(stage, reducedMotion, rewards) {
     element.addEventListener("click", () => {
       if (!settled || selectionLocked || selectedCard === card) return;
       const previous = selectedCard;
+      const cueOffsets = !previous && !reducedMotion.matches
+        ? cards.map(({ face }) => getComputedStyle(face).translate) : null;
       previous?.scratch.stop();
       selectedCard = card;
+      setScratchGuidance("scratch");
       for (const option of cards) option.element.setAttribute("aria-pressed", String(option === selectedCard));
       paintSettledCards();
       paintHoverPose(card);
       if (previous) paintHoverPose(previous);
+      cueOffsets?.forEach((offset, index) => {
+        if (!offset || offset === "none" || offset === "0px" || offset === "0px 0px") return;
+        cards[index].cueReturn = cards[index].face.animate([{ translate: offset }, { translate: "0 0" }],
+          { duration: 180, easing: "ease-out", fill: "backwards" });
+      });
     });
     return card;
   });
@@ -271,18 +244,24 @@ function createScratchCards(stage, reducedMotion, rewards) {
   }
 
   async function showResults(chosenCard) {
-    if (chosenCard !== selectedCard) return;
+    if (chosenCard !== selectedCard || choiceRevealed) return;
+    setScratchGuidance();
+    packAudio.play("victory");
     choiceRevealed = true;
     chosenCard.element.disabled = true;
-    chosenCard.element.removeAttribute("data-scratch-started");
     paintSettledCards();
+    celebrate();
+    window.setTimeout(dismissResults, 1500);
 
     let transitions = cards.flatMap(({ element }) => layoutTransitions(element));
+    const animatedReturn = transitions.length > 0;
     while (transitions.length) {
       await Promise.allSettled(transitions.map(animation => animation.finished));
       transitions = cards.flatMap(({ element }) => layoutTransitions(element));
     }
 
+    if (resultsDismissed) return;
+    if (animatedReturn && cards.length > 1) packAudio.play("scratch", 0.085);
     for (const card of cards) {
       if (card !== chosenCard) card.scratch.revealResult();
     }
@@ -357,18 +336,58 @@ function createScratchCards(stage, reducedMotion, rewards) {
     last.motion = motion;
   }
 
+  function grainWidth(width) {
+    const density = Math.min(window.devicePixelRatio || 1, 2);
+    return Math.max(minTextureWidth, Math.ceil(width * density * 1.14 / 32) * 32);
+  }
+
+  function warmGrains() {
+    if (!window.Worker || selectedCard) return;
+    const { width } = layout;
+    const sizes = new Set([width, width * 0.88, width * 0.84, selectedWidth()].map(grainWidth));
+    for (const size of sizes) {
+      if (grainTextures.has(size) || pendingGrains.has(size)) sizes.delete(size);
+    }
+    if (!sizes.size) return;
+    if (!grainWorker) {
+      try {
+        grainWorker = new Worker("scratch-grain.js?v=grain-worker");
+      } catch {
+        return;
+      }
+      grainWorker.onmessage = ({ data: pixels }) => {
+        const { width, height } = pixels;
+        pendingGrains.delete(width);
+        if (!choiceRevealed && !grainTextures.has(width)) grainTextures.set(width, makeGrain(width, height, pixels));
+        if (!pendingGrains.size) {
+          grainWorker.terminate();
+          grainWorker = null;
+        }
+      };
+      grainWorker.onerror = () => {
+        pendingGrains.clear();
+        grainWorker.terminate();
+        grainWorker = null;
+      };
+    }
+    for (const width of sizes) {
+      pendingGrains.add(width);
+      grainWorker.postMessage({ width, height: Math.ceil(width * cardRatio) });
+    }
+  }
+
   function sizeCardTexture(card, width) {
     if (card.revealed) return;
-    const density = Math.min(window.devicePixelRatio || 1, 2);
-    const pixels = Math.max(minTextureWidth, Math.ceil(width * density * 1.14 / 32) * 32);
+    const pixels = grainWidth(width);
     if (card.canvas.width === pixels && card.grain) return;
     const height = Math.ceil(pixels * cardRatio);
     if (!grainTextures.has(pixels)) grainTextures.set(pixels, makeGrain(pixels, height));
+    const motion = card.glitterPose.motion;
     card.grain = grainTextures.get(pixels);
     card.canvas.width = pixels;
     card.canvas.height = height;
     card.glitterPose = {};
-    paintGlitter(card);
+    paintGlitter(card, motion);
   }
 
   function paintHoverPose(card) {
@@ -382,7 +401,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
   }
 
   function setSettledLayer(card) {
-    const base = !selectedCard || choiceRevealed ? 60 : card === selectedCard ? 120 : 30;
+    const base = card === selectedCard ? 120 : selectedCard ? 30 : 60;
     card.element.style.zIndex = Math.round(base + card.lift * 24);
   }
 
@@ -396,8 +415,16 @@ function createScratchCards(stage, reducedMotion, rewards) {
     cardTime = time;
     const sinceGlitter = time - glitterTime;
     const repaint = sinceGlitter >= glitterInterval;
-    const poses = repaint ? cards.map(({ body, revealed }) =>
-      revealed ? null : new DOMMatrixReadOnly(getComputedStyle(body).transform)) : null;
+    if (repaint) {
+      for (const card of cards) {
+        if (card.revealed) continue;
+        const transform = getComputedStyle(card.body).transform;
+        if (transform !== card.glitterTransform) {
+          card.glitterTransform = transform;
+          card.glitterMatrix = new DOMMatrixReadOnly(transform);
+        }
+      }
+    }
     cards.forEach((card, index) => {
       const distance = Math.abs(card.targetX - card.x) + Math.abs(card.targetY - card.y) + Math.abs(card.targetLift - card.lift);
       if (distance) {
@@ -408,7 +435,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
         paintHoverPose(card);
       }
       if (repaint) {
-        if (!card.revealed) paintGlitter(card, poses[index]);
+        if (!card.revealed) paintGlitter(card, card.glitterMatrix);
         if (card.coinMotionAt !== null) {
           const seconds = Math.max(0, time - card.coinMotionAt) / 1000;
           card.result.animate(seconds, index, card.revealed ? card.resultContext : null);
@@ -420,7 +447,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
   }
 
   function startCardMotion() {
-    if (cardFrame || reducedMotion.matches) return;
+    if (cardFrame || reducedMotion.matches || resultsDismissed) return;
     cardTime = performance.now();
     cardFrame = requestAnimationFrame(animateCards);
   }
@@ -438,6 +465,42 @@ function createScratchCards(stage, reducedMotion, rewards) {
     }
   }
 
+  function animateDeparture(card, translate, rotate, delay, duration) {
+    return card.element.animate([
+      { opacity: 1, translate: "0 0", rotate: "0deg", scale: 1, easing: "ease-out" },
+      { offset: 0.2, opacity: 1, translate: "0 -12px", rotate: "0deg", scale: 1.035,
+        easing: "cubic-bezier(.38,.04,.66,1)" },
+      { opacity: 0, translate, rotate, scale: 0.89 },
+    ], { delay, duration, fill: "both" });
+  }
+
+  async function dismissResults() {
+    resultsDismissed = true;
+    cancelAnimationFrame(cardFrame);
+    cardFrame = 0;
+    grainTextures.clear();
+
+    const animations = [];
+    if (!reducedMotion.matches) {
+      const directions = [["-115vw -26vh", "-18deg"], ["0 -115vh", "-7deg"], ["115vw -26vh", "18deg"]];
+      cards.filter(card => card !== selectedCard).forEach((card, index) => {
+        animations.push(animateDeparture(card, ...directions[index], index * 35, 350));
+      });
+      animations.push(animateDeparture(selectedCard, "0 -115vh", "6deg", 0, 420));
+      const finishOnReduce = () => {
+        if (reducedMotion.matches) animations.forEach(animation => animation.finish());
+      };
+      reducedMotion.addEventListener("change", finishOnReduce);
+      await Promise.allSettled(animations.map(animation => animation.finished));
+      reducedMotion.removeEventListener("change", finishOnReduce);
+    }
+
+    for (const card of cards) card.element.hidden = true;
+    animations.forEach(animation => animation.cancel());
+    restartButton.hidden = false;
+    restartButton.focus({ preventScroll: true });
+  }
+
   function sizeCards() {
     const stageWidth = stage.clientWidth;
     const stageHeight = stage.clientHeight;
@@ -445,18 +508,16 @@ function createScratchCards(stage, reducedMotion, rewards) {
     const rows = columns === 2 ? 2 : 1;
     const gap = columns === 2 ? 16 : Math.min(24, stageWidth * 0.022);
     const rowGap = (rows - 1) * (gap + 4);
-    const restartGap = clamp(stageHeight * 0.026, 16, 26);
     const edgePadding = 16;
-    const footerSpace = restartHeight + restartGap + edgePadding;
-    const availableCardHeight = Math.max(0, (stageHeight - edgePadding - footerSpace - rowGap) / rows);
+    const guideClearance = guidance.offsetTop + guidance.offsetHeight + 12;
+    const availableCardHeight = Math.max(0, (stageHeight - edgePadding - guideClearance - rowGap) / rows);
     const width = Math.min(206, (stageWidth - 48 - (columns - 1) * gap) / columns,
       stageHeight * (columns === 2 ? 0.37 : 0.57) / cardRatio, availableCardHeight / cardRatio);
     const height = width * cardRatio;
     const bottomOffset = (rows * height + rowGap) / 2 + (columns === 2 ? 1 : 3);
-    const centerY = Math.min(stageHeight * 0.515, stageHeight - footerSpace - bottomOffset);
-    layout = { stageWidth, stageHeight, width, height, columns, gap, centerY };
+    const centerY = clamp(stageHeight * 0.515, guideClearance + bottomOffset, stageHeight - edgePadding - bottomOffset);
+    layout = { stageWidth, stageHeight, width, height, columns, gap, centerY, edgePadding, guideClearance };
     gallery.style.setProperty("--scratch-width", `${width}px`);
-    restartButton.style.setProperty("--scratch-restart-top", `${centerY + bottomOffset + restartGap}px`);
   }
 
   function setCardPose(element, { x, y, z = 0, pitch = 0, yaw = 0, roll = 0, scale = 1 }) {
@@ -468,34 +529,83 @@ function createScratchCards(stage, reducedMotion, rewards) {
     sizeCardTexture(card, width);
   }
 
+  function selectedWidth() {
+    const { width, stageWidth, stageHeight } = layout;
+    return Math.min(width * 1.46, stageWidth * 0.59, stageHeight * 0.63 / cardRatio);
+  }
+
   function paintSettledCards() {
-    if (!selectedCard || choiceRevealed) {
+    if (!selectedCard) {
       for (const card of cards) setCardSize(card, layout.width);
       paintFlight(flightDuration);
       return;
     }
 
-    const { stageWidth, stageHeight, width, height, columns } = layout;
+    const { stageWidth, stageHeight, width, height, columns, edgePadding, guideClearance } = layout;
     const x = stageWidth / 2;
-    const y = stageHeight * 0.51;
+    const frontWidth = selectedWidth();
+    if (choiceRevealed) {
+      paintResultCards(x, stageHeight * 0.51, frontWidth);
+      return;
+    }
+    const scratchWidth = Math.min(frontWidth, (stageHeight - guideClearance - edgePadding) / cardRatio);
+    const halfHeight = scratchWidth * cardRatio / 2;
+    const y = clamp(stageHeight * 0.51, guideClearance + halfHeight, stageHeight - edgePadding - halfHeight);
+
     const sideDistance = Math.min(width * 0.93, stageWidth * 0.265);
     const fan = columns === 2 ? 8 : 12;
     const otherCards = cards.filter(card => card !== selectedCard);
     otherCards.forEach((card, index) => {
       const side = index - 1;
-      setCardSize(card, width * (side ? 0.88 : 0.84));
+      const backWidth = width * (side ? 0.88 : 0.84);
+      setCardSize(card, backWidth);
       setCardPose(card.element, {
         x: x + side * sideDistance,
-        y: y + (side ? height * 0.065 : -height * 0.55),
+        y: Math.max(guideClearance + backWidth * cardRatio / 2, y + (side ? height * 0.065 : -height * 0.55)),
         z: side ? -43 : -66,
         yaw: -side * 9,
         roll: side * fan,
       });
       setSettledLayer(card);
     });
-    const frontWidth = Math.min(width * 1.46, stageWidth * 0.59, stageHeight * 0.63 / cardRatio);
-    setCardSize(selectedCard, frontWidth);
+    setCardSize(selectedCard, scratchWidth);
     setCardPose(selectedCard.element, { x, y, z: 38 });
+    setSettledLayer(selectedCard);
+  }
+
+  function paintResultCards(x, y, frontWidth) {
+    const { stageWidth, stageHeight, edgePadding } = layout;
+    const bottomLimit = stageHeight - edgePadding;
+    const availableWidth = stageWidth - 2 * edgePadding;
+    const gap = clamp(Math.min(stageWidth, stageHeight) * 0.048, 18, 24);
+    const backScale = 0.58;
+    const flank = frontWidth * (1 + 2 * backScale) + 2 * gap <= availableWidth;
+    const lowerOffset = gap / 2;
+    const verticalGaps = flank ? gap + lowerOffset : 2 * gap;
+    const cardRows = 1 + (flank ? 1 : 2) * backScale;
+    const winnerWidth = Math.max(0, Math.min(frontWidth, availableWidth, (availableWidth - gap) / (2 * backScale),
+      (bottomLimit - edgePadding - verticalGaps) / (cardRatio * cardRows)));
+    const backWidth = winnerWidth * backScale;
+    const backHeight = backWidth * cardRatio;
+    const winnerHalfHeight = winnerWidth * cardRatio / 2;
+    const belowWinner = flank ? lowerOffset : gap + backHeight;
+    const winnerY = clamp(y, edgePadding + backHeight + gap + winnerHalfHeight,
+      bottomLimit - winnerHalfHeight - belowWinner);
+    const upperY = winnerY - winnerHalfHeight - gap - backHeight / 2;
+    const backBottom = winnerY + winnerHalfHeight + belowWinner;
+    if (resultsDismissed) return;
+    const spread = flank ? (winnerWidth + backWidth) / 2 + gap
+      : Math.min(x - edgePadding - backWidth / 2, Math.max(stageWidth * 0.235, (backWidth + gap) / 2));
+
+    const otherCards = cards.filter(card => card !== selectedCard);
+    otherCards.forEach((card, index) => {
+      const side = index - (otherCards.length - 1) / 2;
+      setCardSize(card, backWidth);
+      setCardPose(card.element, { x: x + side * spread, y: side ? backBottom - backHeight / 2 : upperY, z: -18 });
+      setSettledLayer(card);
+    });
+    setCardSize(selectedCard, winnerWidth);
+    setCardPose(selectedCard.element, { x, y: winnerY, z: 38 });
     setSettledLayer(selectedCard);
   }
 
@@ -510,7 +620,8 @@ function createScratchCards(stage, reducedMotion, rewards) {
     const radiusY = height * (0.13 + 0.14 * Math.sin(Math.PI * turn));
     const orbitCenterY = mix(Math.max(height * 0.57 + 18, openingY - height * 0.20), stageHeight * 0.48, turn);
 
-    cards.forEach(({ element, lift }, index) => {
+    cards.forEach((card, index) => {
+      const { element, lift } = card;
       const launch = clamp((elapsed - index * 0.044) / 0.42);
       const rise = 1 - (1 - launch) ** 2.7;
       const theta = -Math.PI * 0.38 + ringSlots[index] * Math.PI / 2 + turn * 1.85;
@@ -531,7 +642,8 @@ function createScratchCards(stage, reducedMotion, rewards) {
       const rz = mix(Math.sin(theta + 0.36) * (3 + rise * 10), column * 1.35, flatten);
       const scale = mix(mix(0.76, 0.89 + depth * 0.13, rise), 1, flatten);
       element.style.opacity = smooth(launch * 6);
-      element.style.zIndex = Math.round(60 + z * 0.43 + lift * 24);
+      if (settled) setSettledLayer(card);
+      else element.style.zIndex = Math.round(60 + z * 0.43 + lift * 24);
       setCardPose(element, { x, y, z, pitch: rx, yaw: ry, roll: rz, scale });
     });
   }
@@ -540,6 +652,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
     settled = true;
     gallery.inert = false;
     gallery.dataset.phase = "settled";
+    if (!selectedCard) setScratchGuidance("choose");
     paintSettledCards();
     startCardMotion();
   }
@@ -556,14 +669,15 @@ function createScratchCards(stage, reducedMotion, rewards) {
   }
 
   new ResizeObserver(() => {
-    if (!origin) return;
+    if (!origin && !window.Worker) return;
     sizeCards();
     if (settled) paintSettledCards();
-    else for (const card of cards) sizeCardTexture(card, layout.width);
+    else if (origin) for (const card of cards) sizeCardTexture(card, layout.width);
+    warmGrains();
   }).observe(stage);
 
   reducedMotion.addEventListener("change", () => {
-    if (!origin) return;
+    if (!origin || resultsDismissed) return;
     if (reducedMotion.matches) {
       cancelAnimationFrame(flightFrame);
       cancelAnimationFrame(cardFrame);
@@ -581,6 +695,7 @@ function createScratchCards(stage, reducedMotion, rewards) {
     sizeCards();
     origin = { x: x / layout.stageWidth, y: y / layout.stageHeight };
     for (const card of cards) sizeCardTexture(card, layout.width);
+    warmGrains();
     gallery.hidden = false;
     if (reducedMotion.matches) {
       settle();

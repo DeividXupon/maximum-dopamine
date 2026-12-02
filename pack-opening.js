@@ -5,7 +5,7 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
   const canvas = stage.querySelector(".pack-opening");
   const context = canvas.getContext("2d");
   const packResponse = JSON.parse(document.getElementById("scratch-pack-response").textContent);
-  const revealCards = createScratchCards(stage, reducedMotion, packResponse.data);
+  const revealCards = createScratchCards(stage, reducedMotion, packResponse.data, celebrate);
   const blues = ["#143abf", "#2754e5", "#3f76ff", "#6598ff", "#93bcff", "#c0dcff"];
   const confetti = [];
   const sliceCount = 32;
@@ -16,6 +16,17 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
   let lastTime = 0;
   let drop;
   let shadowFade;
+
+  function addConfetti(piece) {
+    confetti.push({
+      ...piece,
+      aspect: random(0.36, 0.92),
+      rotation: random(-Math.PI, Math.PI),
+      spin: random(-8, 8),
+      flip: random(5, 12),
+      color: blues[Math.floor(Math.random() * blues.length)],
+    });
+  }
 
   function scatter(bounds, stageBounds, scale) {
     const left = bounds.left - stageBounds.left;
@@ -31,7 +42,7 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
         const x = random(width * 0.12, width * 0.88);
         const angle = random(-2.97, -0.17);
         const velocity = random(260, speed) * scale;
-        confetti.push({
+        addConfetti({
           x: left + x * scale,
           y: top + (edgeY(x) - 5) * bounds.height / height,
           vx: Math.cos(angle) * velocity,
@@ -40,39 +51,70 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
           age: -delay - random(0, 0.045),
           life: random(1.1, 1.8),
           size: random(3.8, 8) * scale,
-          aspect: random(0.36, 0.92),
-          rotation: random(-Math.PI, Math.PI),
-          spin: random(-8, 8),
-          flip: random(5, 12),
-          color: blues[Math.floor(Math.random() * blues.length)],
         });
       }
     }
   }
 
-  function paintConfetti(elapsed, dt) {
+  function celebrate() {
+    if (!context || reducedMotion.matches) return;
+    const { clientWidth: stageWidth, clientHeight: stageHeight } = stage;
+    const size = Math.max(0.74, Math.min(1.18, stageWidth / 720));
+    for (const direction of [1, -1]) {
+      for (let index = 0; index < 72; index++) {
+        const inset = random(4, Math.min(30, stageWidth * 0.09));
+        addConfetti({
+          x: direction === 1 ? inset : stageWidth - inset,
+          y: stageHeight * random(0.72, 0.84),
+          vx: direction * stageWidth * random(0.2, 0.63),
+          vy: -stageHeight * random(0.46, 0.93),
+          gravity: stageHeight * 1.12,
+          age: -random(0, 0.19),
+          life: random(1.1, 1.75),
+          size: random(4.2, 8.4) * size,
+        });
+      }
+    }
+    showEffects();
+  }
+
+  function paintConfetti(elapsed, dt, ratio) {
+    if (!confetti.length) return;
     const damping = Math.exp(-dt * 1.8);
-    for (let index = confetti.length - 1; index >= 0; index--) {
+    let remaining = confetti.length;
+    let painted = false;
+    let alpha;
+    let color;
+    for (let index = remaining - 1; index >= 0; index--) {
       const piece = confetti[index];
       piece.age += elapsed;
-      if (piece.age >= piece.life) {
-        confetti.splice(index, 1);
-        continue;
-      }
+      if (piece.age >= piece.life) continue;
+      // Compact toward the end without overwriting pieces we still need to visit.
+      remaining--;
+      if (remaining !== index) confetti[remaining] = piece;
       if (piece.age < 0) continue;
 
       piece.vx *= damping;
       piece.vy += piece.gravity * dt;
       piece.x += piece.vx * dt;
       piece.y += piece.vy * dt;
-      context.save();
-      context.globalAlpha = Math.min(1, (piece.life - piece.age) * 3);
+      if (painted) context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      else {
+        context.save();
+        painted = true;
+      }
+      const opacity = Math.min(1, (piece.life - piece.age) * 3);
+      if (opacity !== alpha) context.globalAlpha = alpha = opacity;
       context.translate(piece.x, piece.y);
       context.rotate(piece.rotation + piece.spin * piece.age);
       context.scale(Math.max(0.18, Math.abs(Math.cos(piece.rotation + piece.flip * piece.age))), piece.aspect);
-      context.fillStyle = piece.color;
+      if (piece.color !== color) context.fillStyle = color = piece.color;
       context.fillRect(-piece.size / 2, -piece.size / 2, piece.size, piece.size);
-      context.restore();
+    }
+    if (painted) context.restore();
+    if (remaining) {
+      confetti.copyWithin(0, remaining);
+      confetti.length -= remaining;
     }
   }
 
@@ -201,10 +243,17 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
     context.clearRect(0, 0, pixelWidth / ratio, pixelHeight / ratio);
     if (ribbon) paintRibbon(elapsed, dt);
-    paintConfetti(elapsed, dt);
+    paintConfetti(elapsed, dt, ratio);
 
     if (ribbon || confetti.length) frame = requestAnimationFrame(render);
     else canvas.hidden = true;
+  }
+
+  function showEffects() {
+    canvas.hidden = false;
+    if (frame) return;
+    lastTime = performance.now();
+    frame = requestAnimationFrame(render);
   }
 
   function start(curve, pointer) {
@@ -237,9 +286,7 @@ function createPackOpening(pack, width, height, edgeY, paintFoilSlice, reducedMo
       }
       ribbon = { points, scale, pin, age: 0, freeAge: 0, anchorX: end.x, anchorY: end.y, releasedAt: 0 };
       scatter(bounds, stageBounds, scale);
-      canvas.hidden = false;
-      lastTime = performance.now();
-      frame = requestAnimationFrame(render);
+      showEffects();
     }
 
     const distance = stageBounds.bottom - bounds.top + bounds.width * 0.42;
